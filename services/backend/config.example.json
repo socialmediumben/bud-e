@@ -1,0 +1,7 @@
+{
+  "gemini_api_key": "",
+  "model": "gemini-2.5-flash",
+  "location": "West Hills, CA",
+  "fusion_host": "127.0.0.1",
+  "fusion_port": 49152
+}

@@ -1,0 +1,13 @@
+{
+	"autodeskProduct":	"Fusion360",
+	"type":	"addin",
+	"id":	"8c42b8ef-51a7-4a4e-bf27-183e9b1d9bf7",
+	"author":	"Bud-E / Social Medium",
+	"description":	{
+		"":	"Bud-E Cybernetic Workshop Assistant - Parametric CAD Bridge and Socket Server"
+	},
+	"version":	"1.0.0",
+	"runOnStartup":	true,
+	"supportedOS":	"windows|mac",
+	"editEnabled":	true
+}

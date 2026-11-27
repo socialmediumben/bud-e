@@ -1,0 +1,3444 @@
+// ==========================================================================
+// BUD-E // CYBERNETIC WORKSHOP ASSISTANT - TOUCH DECK ENGINE
+// ==========================================================================
+
+const API_BASE = "http://127.0.0.1:8080/api";
+
+let isRecordingPTT = false;
+let currentVoiceMode = 'push_to_talk';
+let activeParameters = [];
+let selectedParamName = null;
+
+// --- INITIALIZATION ---
+window.addEventListener('DOMContentLoaded', () => {
+    initClock();
+    initArcReactor();
+    initKeyboardHotkeys();
+    initSpeechEngine();
+    initStylusCanvas();
+    restoreOrientation();
+    loadVoicePreferences();
+    initDragDropAndPaste();
+    initHandoffPreview();
+    initWorkspaceSystem();
+    
+    // Initial fetches
+    console.log("[BUD-E HUD] Touch Deck Engine initializing...");
+    fetchStatus();
+    fetchParameters();
+    fetchClipboard();
+    fetchMediaInfo();
+
+    // Auto-dock on launch if URL parameter has ?dock or ?auto or #dock
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.has('dock') || urlParams.has('auto') || window.location.hash === '#dock') {
+        console.log("[BUD-E HUD] Auto-dock requested on startup. Triggering dock in 1.2s...");
+        setTimeout(() => {
+            dockDualDeck(0.67);
+        }, 1200);
+    }
+
+    // Polling intervals
+    setInterval(fetchStatus, 3000);
+    setInterval(fetchParameters, 4000);
+    setInterval(fetchClipboard, 1500);
+    setInterval(fetchMediaInfo, 3000);
+    console.log("[BUD-E HUD] System background polling active (Status, Params, Clipboard, Media).");
+});
+
+// --- CLOCK ---
+function initClock() {
+    const clockEl = document.getElementById('hud-clock');
+    const update = () => {
+        const d = new Date();
+        clockEl.innerText = d.toTimeString().split(' ')[0];
+    };
+    update();
+    setInterval(update, 1000);
+}
+
+// --- ARC REACTOR CANVAS VISUALIZER ---
+let reactorAngle = 0;
+let reactorSpeed = 0.015;
+
+function initArcReactor() {
+    const canvas = document.getElementById('reactor-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Adjust speed based on state
+        const targetSpeed = isRecordingPTT ? 0.08 : (currentVoiceMode === 'active_listen' ? 0.03 : 0.012);
+        reactorSpeed += (targetSpeed - reactorSpeed) * 0.1;
+        reactorAngle += reactorSpeed;
+
+        const baseColor = isRecordingPTT ? '#00FF88' : (currentVoiceMode === 'mute_all' ? '#FF2A55' : '#00F0FF');
+
+        // Outer notched ring
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(reactorAngle);
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.3)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 75, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Teeth on outer ring
+        for (let i = 0; i < 12; i++) {
+            const a = (i * Math.PI / 6);
+            ctx.save();
+            ctx.rotate(a);
+            ctx.fillStyle = (i % 3 === 0) ? baseColor : 'rgba(0, 240, 255, 0.4)';
+            ctx.fillRect(72, -3, 8, 6);
+            ctx.restore();
+        }
+        ctx.restore();
+
+        // Middle counter-rotating segment ring
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-reactorAngle * 1.5);
+        ctx.strokeStyle = baseColor;
+        ctx.lineWidth = 3;
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = baseColor;
+
+        for (let j = 0; j < 3; j++) {
+            ctx.beginPath();
+            const startA = j * (Math.PI * 2 / 3) + 0.2;
+            const endA = startA + (Math.PI * 2 / 3) - 0.4;
+            ctx.arc(0, 0, 55, startA, endA);
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        // Inner glowing pulsing core
+        ctx.save();
+        ctx.translate(cx, cy);
+        const pulse = Math.sin(Date.now() * 0.005) * 4;
+        const radius = Math.max(15, 26 + pulse + (isRecordingPTT ? 6 : 0));
+
+        const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, radius);
+        grad.addColorStop(0, '#FFFFFF');
+        grad.addColorStop(0.3, baseColor);
+        grad.addColorStop(1, 'transparent');
+
+        ctx.fillStyle = grad;
+        ctx.shadowBlur = 25;
+        ctx.shadowColor = baseColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Inner tech crosshairs
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-10, 0); ctx.lineTo(10, 0);
+        ctx.moveTo(0, -10); ctx.lineTo(0, 10);
+        ctx.stroke();
+
+        ctx.restore();
+
+        requestAnimationFrame(draw);
+    }
+
+    draw();
+}
+
+// --- FULL CHAT HISTORY LOG (ANTIGRAVITY STYLE) ---
+let fullChatHistory = [];
+
+function getTimestampStr() {
+    const d = new Date();
+    return d.toTimeString().split(' ')[0];
+}
+
+function addChatMessage(role, text, actions = [], thought = "", imageAttachment = null) {
+    const timeStr = getTimestampStr();
+    fullChatHistory.push({ role, text, actions, thought, imageAttachment, timestamp: timeStr });
+
+    const container = document.getElementById('chat-messages-container');
+    if (!container) return;
+
+    const msgDiv = document.createElement('div');
+    msgDiv.className = `chat-msg chat-msg-${role}`;
+
+    let senderLabel = "USER";
+    if (role === 'bude') senderLabel = "🤖 BUD-E";
+    else if (role === 'user') senderLabel = "👤 YOU";
+    else if (role === 'system') senderLabel = "SYSTEM";
+
+    let attachmentHtml = "";
+    if (imageAttachment) {
+        attachmentHtml = `<div class="msg-attachment"><img src="${imageAttachment}" class="chat-attachment-img" onclick="openLightbox(this.src)" title="Click to view full size"></div>`;
+    }
+
+    let thoughtHtml = "";
+    if (thought) {
+        thoughtHtml = `
+            <div class="antigravity-thought-card">
+                <div class="thought-header" onclick="this.parentElement.classList.toggle('collapsed')">
+                    <div class="thought-title-group">
+                        <span class="thought-icon">🧠</span>
+                        <span class="thought-title">Thinking Process</span>
+                        <span class="thought-badge">✓ Analyzed</span>
+                    </div>
+                    <span class="thought-arrow">▼</span>
+                </div>
+                <div class="thought-body">${escapeHtml(thought)}</div>
+            </div>
+        `;
+    }
+
+    let actionsHtml = "";
+    if (Array.isArray(actions) && actions.length > 0) {
+        actionsHtml = `
+            <div class="action-cards-deck">
+                ${actions.map(act => `
+                    <div class="tool-call-card">
+                        <div class="tool-header" onclick="this.nextElementSibling.classList.toggle('hidden')">
+                            <div class="tool-title-group">
+                                <span class="tool-icon">⚡</span>
+                                <span class="tool-name">${escapeHtml(act.name)}</span>
+                            </div>
+                            <span class="tool-status-pill">✓ COMPLETED</span>
+                        </div>
+                        <div class="tool-details">
+                            <div class="tool-io">
+                                <span class="io-lbl">ARGUMENTS:</span>
+                                <pre class="io-code">${escapeHtml(JSON.stringify(act.args, null, 2))}</pre>
+                            </div>
+                            <div class="tool-io">
+                                <span class="io-lbl">RESULT:</span>
+                                <pre class="io-code">${escapeHtml(JSON.stringify(act.result, null, 2))}</pre>
+                            </div>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    } else if (typeof actions === 'string' && actions) {
+        actionsHtml = `<div class="action-badge">⚡ ACTION: ${escapeHtml(actions)}</div>`;
+    }
+
+    msgDiv.innerHTML = `
+        <div class="msg-meta">
+            <span class="msg-sender">${senderLabel}</span>
+            <span class="msg-time">${timeStr}</span>
+        </div>
+        ${attachmentHtml}
+        ${thoughtHtml}
+        ${actionsHtml}
+        <div class="msg-body">${escapeHtml(text)}</div>
+    `;
+
+    container.appendChild(msgDiv);
+    // Smooth scroll to bottom on new message
+    container.scrollTop = container.scrollHeight;
+}
+
+function showLiveProcessingCard(initialText = "Bud-E is thinking...") {
+    removeLiveProcessingCard();
+    const container = document.getElementById('chat-messages-container');
+    if (!container) return;
+
+    const procDiv = document.createElement('div');
+    procDiv.id = 'live-processing-card';
+    procDiv.className = 'chat-msg chat-msg-processing';
+    procDiv.innerHTML = `
+        <div class="processing-glow-bar"></div>
+        <div class="processing-content">
+            <div class="processing-spinner"></div>
+            <div class="processing-meta">
+                <span class="processing-status-title">BUD-E // PROCESSING COMMAND</span>
+                <span class="processing-step-label" id="processing-step-desc">${escapeHtml(initialText)}</span>
+            </div>
+        </div>
+    `;
+    container.appendChild(procDiv);
+    container.scrollTop = container.scrollHeight;
+}
+
+function updateLiveProcessingStep(stepText) {
+    const el = document.getElementById('processing-step-desc');
+    if (el) el.innerText = stepText;
+}
+
+function removeLiveProcessingCard() {
+    const el = document.getElementById('live-processing-card');
+    if (el) el.remove();
+}
+
+function escapeHtml(str) {
+    if (!str) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+}
+
+function clearChatHistory() {
+    fullChatHistory = [];
+    const container = document.getElementById('chat-messages-container');
+    if (container) {
+        container.innerHTML = `
+            <div class="chat-msg chat-msg-system">
+                <div class="msg-meta"><span class="msg-sender">SYSTEM</span> <span class="msg-time">${getTimestampStr()}</span></div>
+                <div class="msg-body">Chat history cleared. Bud-E Neural Core Online.</div>
+            </div>
+        `;
+    }
+    showNotification("CHAT HISTORY CLEARED");
+}
+
+async function copyFullChat() {
+    if (fullChatHistory.length === 0) {
+        showNotification("CHAT HISTORY IS EMPTY");
+        return;
+    }
+
+    let transcript = `==================================================================\n`;
+    transcript += `  BUD-E MAKERSYS // SESSION TRANSCRIPT LOG\n`;
+    transcript += `  Generated: ${new Date().toLocaleString()}\n`;
+    transcript += `==================================================================\n\n`;
+
+    fullChatHistory.forEach(item => {
+        const who = item.role === 'user' ? 'YOU' : (item.role === 'bude' ? 'BUD-E' : 'SYSTEM');
+        transcript += `[${item.timestamp}] ${who}:\n`;
+        if (item.imageAttachment) {
+            transcript += `[ATTACHMENT: Reference Image]\n`;
+        }
+        if (item.thought) {
+            transcript += `[THINKING PROCESS:\n${item.thought}\n]\n`;
+        }
+        if (Array.isArray(item.actions) && item.actions.length > 0) {
+            item.actions.forEach(act => {
+                transcript += `[ACTION: ${act.name} | ARGS: ${JSON.stringify(act.args)} | RESULT: ${JSON.stringify(act.result)}]\n`;
+            });
+        } else if (item.action) {
+            transcript += `[ACTION: ${item.action}]\n`;
+        }
+        transcript += `${item.text}\n\n`;
+    });
+
+    // 1. Browser Clipboard API
+    let copied = false;
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(transcript);
+            copied = true;
+        }
+    } catch (e) {
+        console.warn("Browser clipboard write failed, trying native clipboard fallback:", e);
+    }
+
+    // 2. Native Windows Clipboard Bridge via Bud-E Server
+    try {
+        await fetch(`${API_BASE}/clipboard/paste`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: transcript, simulate_paste: false })
+        });
+        copied = true;
+    } catch (e) {
+        console.warn("Backend clipboard sync failed:", e);
+    }
+
+    const btn = document.getElementById('copy-chat-btn');
+    if (btn) {
+        const origText = btn.innerText;
+        btn.innerText = "✓ COPIED!";
+        btn.style.color = "var(--accent-green)";
+        setTimeout(() => {
+            btn.innerText = origText;
+            btn.style.color = "";
+        }, 2200);
+    }
+
+    showNotification(copied ? "COPIED FULL CHAT TRANSCRIPT TO CLIPBOARD" : "COULD NOT COPY TO CLIPBOARD");
+}
+
+// --- VOICE RECOGNITION, SPEECH SYNTHESIS & AGENT DISPATCH ---
+let speechRecognizer = null;
+let voiceOutputEnabled = true;
+let isSpeaking = false;
+let isListening = false;
+let isHoldingPTT = false;
+let isDispatching = false;
+let speechSilenceTimer = null;
+let currentTranscriptBuffer = "";
+let interimTranscriptBuffer = "";
+
+function initSpeechEngine() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+        addChatMessage("system", "Speech recognition not natively supported in this browser. You can type commands below!");
+        return;
+    }
+
+    try {
+        speechRecognizer = new SpeechRecognition();
+        speechRecognizer.continuous = true;
+        speechRecognizer.interimResults = true;
+        speechRecognizer.lang = 'en-US';
+
+        speechRecognizer.onstart = () => {
+            isListening = true;
+            updateMicUI(true);
+        };
+
+        speechRecognizer.onresult = (event) => {
+            interimTranscriptBuffer = "";
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const transcript = event.results[i][0].transcript;
+                if (event.results[i].isFinal) {
+                    currentTranscriptBuffer += transcript + " ";
+                } else {
+                    interimTranscriptBuffer += transcript;
+                }
+            }
+
+            const liveText = (currentTranscriptBuffer + " " + interimTranscriptBuffer).trim();
+            const interimEl = document.getElementById('live-interim-text');
+            if (interimEl) {
+                interimEl.innerText = liveText || "...";
+            }
+
+            // Smart Auto-Silence Detector: If user pauses for 2.2s after speaking, auto-transmit!
+            if (liveText.length > 2) {
+                if (speechSilenceTimer) clearTimeout(speechSilenceTimer);
+                speechSilenceTimer = setTimeout(() => {
+                    if (isListening && !isHoldingPTT) {
+                        finishSpeakingAndSend();
+                    }
+                }, 2200);
+            }
+        };
+
+        speechRecognizer.onerror = (event) => {
+            console.warn("Speech error:", event.error);
+            if (event.error === 'not-allowed') {
+                addChatMessage("system", "MIC PERMISSION REQUIRED: Click the lock icon in your browser URL bar to allow microphone access.");
+            }
+            if (event.error !== 'no-speech') {
+                updateMicUI(false);
+            }
+        };
+
+        speechRecognizer.onend = () => {
+            // If we are still supposed to be listening (e.g. continuous mode), restart unless user stopped
+            if (isListening && currentVoiceMode === 'active_listen') {
+                try { speechRecognizer.start(); } catch (e) {}
+            } else {
+                updateMicUI(false);
+            }
+        };
+    } catch (e) {
+        console.error("Speech init error:", e);
+    }
+}
+
+function updateMicUI(listening) {
+    const badge = document.getElementById('mic-indicator-badge');
+    const pttBtn = document.getElementById('ptt-btn');
+    const pttIcon = document.getElementById('ptt-icon');
+    const pttLabel = document.getElementById('ptt-label');
+    const doneBtn = document.getElementById('done-speaking-btn');
+    const interimBox = document.getElementById('live-interim-box');
+    const stateText = document.getElementById('ai-state-text');
+
+    if (listening) {
+        if (badge) { badge.innerText = "LISTENING 🎙️"; badge.classList.add('active'); }
+        if (pttBtn) pttBtn.classList.add('recording');
+        if (pttIcon) pttIcon.innerText = "🔴";
+        if (pttLabel) pttLabel.innerText = "LISTENING (CLICK TO SEND)...";
+        if (doneBtn) doneBtn.style.display = "flex";
+        if (interimBox) interimBox.style.display = "flex";
+        if (stateText) stateText.innerText = "RECORDING AUDIO // SPEAK NOW";
+    } else {
+        if (badge) { badge.innerText = "MIC READY"; badge.classList.remove('active'); }
+        if (pttBtn) pttBtn.classList.remove('recording');
+        if (pttIcon) pttIcon.innerText = "🎙️";
+        if (pttLabel) pttLabel.innerText = "START SPEAKING // BUD-E";
+        if (doneBtn) doneBtn.style.display = "none";
+        if (interimBox) interimBox.style.display = "none";
+        if (stateText) stateText.innerText = isSpeaking ? "BUD-E // SPEAKING" : "IDLE // STANDBY";
+    }
+}
+
+function startListeningSession() {
+    if (currentVoiceMode === 'mute_all') {
+        showNotification("VOICE IS MUTED: Switch to PTT or Active Mode");
+        return;
+    }
+    if (isDispatching) {
+        showNotification("BUD-E IS CURRENTLY PROCESSING...");
+        return;
+    }
+
+    currentTranscriptBuffer = "";
+    interimTranscriptBuffer = "";
+    isListening = true;
+    updateMicUI(true);
+
+    const interimEl = document.getElementById('live-interim-text');
+    if (interimEl) interimEl.innerText = "Listening to your voice...";
+
+    if (speechRecognizer) {
+        try { speechRecognizer.start(); } catch (e) {}
+    }
+}
+
+function finishSpeakingAndSend() {
+    if (speechSilenceTimer) clearTimeout(speechSilenceTimer);
+
+    const fullSpokenText = (currentTranscriptBuffer + " " + interimTranscriptBuffer).trim();
+    currentTranscriptBuffer = "";
+    interimTranscriptBuffer = "";
+    isListening = false;
+    isHoldingPTT = false;
+
+    if (speechRecognizer) {
+        try { speechRecognizer.stop(); } catch (e) {}
+    }
+    updateMicUI(false);
+
+    if (fullSpokenText) {
+        dispatchAgentCommand(fullSpokenText);
+    }
+}
+
+function cancelSpeaking() {
+    if (speechSilenceTimer) clearTimeout(speechSilenceTimer);
+    currentTranscriptBuffer = "";
+    interimTranscriptBuffer = "";
+    isListening = false;
+    isHoldingPTT = false;
+
+    if (speechRecognizer) {
+        try { speechRecognizer.stop(); } catch (e) {}
+    }
+    updateMicUI(false);
+    showNotification("VOICE INPUT CANCELLED");
+}
+
+function handleMicButtonClick() {
+    if (isListening) {
+        finishSpeakingAndSend();
+    } else {
+        startListeningSession();
+    }
+}
+
+function handleMicMouseDown(e) {
+    if (e) e.preventDefault();
+    isHoldingPTT = true;
+    if (!isListening) {
+        startListeningSession();
+    }
+}
+
+function handleMicMouseUp(e) {
+    if (e) e.preventDefault();
+    if (isHoldingPTT) {
+        isHoldingPTT = false;
+        // Small delay so final words settle
+        setTimeout(() => {
+            if (isListening) finishSpeakingAndSend();
+        }, 300);
+    }
+}
+
+function toggleVoiceOutput() {
+    voiceOutputEnabled = !voiceOutputEnabled;
+    const el = document.getElementById('tts-toggle');
+    if (el) {
+        el.innerText = voiceOutputEnabled ? "🔊 VOICE: ON" : "🔇 VOICE: OFF";
+        el.style.color = voiceOutputEnabled ? "var(--border-cyan)" : "var(--accent-red)";
+    }
+    showNotification(voiceOutputEnabled ? "BUD-E VERBAL RESPONSES ACTIVATED" : "BUD-E VERBAL RESPONSES MUTED");
+}
+
+function speakVerbalResponse(text) {
+    if (!voiceOutputEnabled || !('speechSynthesis' in window)) return;
+
+    window.speechSynthesis.cancel(); // Cancel any lingering speech
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = customRate || 1.05;
+    utterance.pitch = customPitch || 0.95;
+
+    // Pick chosen voice or preferred natural English voice
+    const voices = window.speechSynthesis.getVoices();
+    let selectedVoice = null;
+    if (customVoiceName) {
+        selectedVoice = voices.find(v => v.name === customVoiceName);
+    }
+    if (!selectedVoice) {
+        selectedVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('David') || v.name.includes('Mark')));
+    }
+    if (selectedVoice) utterance.voice = selectedVoice;
+
+    utterance.onstart = () => {
+        isSpeaking = true;
+        document.getElementById('ai-state-text').innerText = "BUD-E // SPEAKING";
+    };
+
+    utterance.onend = () => {
+        isSpeaking = false;
+        document.getElementById('ai-state-text').innerText = "IDLE // STANDBY";
+    };
+
+    window.speechSynthesis.speak(utterance);
+}
+
+// --- REFERENCE IMAGE UPLOAD & MULTIMODAL VISION ---
+let attachedImageBase64 = null;
+let attachedImageFileName = "";
+
+function triggerImageUpload() {
+    const fileInput = document.getElementById('image-file-input');
+    if (fileInput) fileInput.click();
+}
+
+function handleImageFileSelected(e) {
+    const file = e.target.files && e.target.files[0];
+    if (file) {
+        stageImageFile(file);
+    }
+}
+
+function stageImageFile(file) {
+    if (!file || !file.type.startsWith('image/')) {
+        showNotification("PLEASE SELECT AN IMAGE FILE (PNG, JPG, WEBP)");
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+        attachedImageBase64 = evt.target.result;
+        attachedImageFileName = file.name || "reference.png";
+
+        const strip = document.getElementById('attached-media-strip');
+        const thumb = document.getElementById('attached-thumb-img');
+        const nameEl = document.getElementById('attached-file-name');
+
+        if (thumb) thumb.src = attachedImageBase64;
+        if (nameEl) nameEl.innerText = attachedImageFileName;
+        if (strip) strip.style.display = 'flex';
+
+        showNotification(`REFERENCE IMAGE ATTACHED: ${attachedImageFileName}`);
+    };
+    reader.readAsDataURL(file);
+}
+
+function removeAttachedImage() {
+    attachedImageBase64 = null;
+    attachedImageFileName = "";
+    const strip = document.getElementById('attached-media-strip');
+    if (strip) strip.style.display = 'none';
+    const input = document.getElementById('image-file-input');
+    if (input) input.value = "";
+    showNotification("REFERENCE IMAGE REMOVED");
+}
+
+function openLightbox(src) {
+    const modal = document.getElementById('lightbox-modal');
+    const img = document.getElementById('lightbox-img');
+    if (img) img.src = src;
+    if (modal) modal.classList.add('open');
+}
+
+function closeLightbox() {
+    const modal = document.getElementById('lightbox-modal');
+    if (modal) modal.classList.remove('open');
+}
+
+function initDragDropAndPaste() {
+    // Drag and drop image files anywhere on window
+    window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+    });
+
+    window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            const file = e.dataTransfer.files[0];
+            if (file.type && file.type.startsWith('image/')) {
+                stageImageFile(file);
+            }
+        }
+    });
+
+    // Clipboard paste (Ctrl+V) from Windows Snipping tool or copied image
+    window.addEventListener('paste', (e) => {
+        if (e.clipboardData && e.clipboardData.items) {
+            for (let i = 0; i < e.clipboardData.items.length; i++) {
+                const item = e.clipboardData.items[i];
+                if (item.type && item.type.indexOf('image') !== -1) {
+                    const blob = item.getAsFile();
+                    if (blob) {
+                        stageImageFile(blob);
+                        showNotification("PASTED IMAGE FROM CLIPBOARD!");
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+// Subtle Antigravity-style UI audio chime
+function playCompletionChime() {
+    try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) return;
+        const ctx = new AudioContext();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.15);
+    } catch (e) {}
+}
+
+// --- DISPATCH COMMAND TO BUD-E BRAIN WITH 429 DEFENSE & MULTIMODAL VISION ---
+async function dispatchAgentCommand(commandText, imageBase64 = "") {
+    if (!commandText && !imageBase64 && !attachedImageBase64) return;
+    let cleanCmd = (commandText || "").trim();
+    const imageToSend = imageBase64 || attachedImageBase64 || "";
+
+    if (!cleanCmd && imageToSend) {
+        cleanCmd = "Please analyze this reference image and tell me how we can model or fabricate it.";
+    }
+
+    // Clear staged reference image once consumed
+    if (attachedImageBase64) {
+        removeAttachedImage();
+    }
+
+    // Prevent concurrent request storm that triggers 429
+    if (isDispatching) {
+        showNotification("BUD-E IS CURRENTLY PROCESSING...");
+        return;
+    }
+    isDispatching = true;
+
+    // Add user message with thumbnail preview to chat log immediately
+    addChatMessage('user', cleanCmd, [], "", imageToSend || null);
+    document.getElementById('ai-state-text').innerText = "PROCESSING // BUD-E BRAIN";
+
+    // Show Antigravity Live Processing Card with dynamic step animation
+    showLiveProcessingCard("Bud-E is analyzing request & workshop parameters...");
+    const stepMessages = [
+        "Analyzing request & workshop dimensions...",
+        "Querying Autodesk Fusion 360 parametric state...",
+        "Synthesizing parametric CAD operations...",
+        "Executing design operations in Fusion 360...",
+        "Verifying geometry and preparing response..."
+    ];
+    let stepIdx = 0;
+    const procInterval = setInterval(() => {
+        stepIdx = (stepIdx + 1) % stepMessages.length;
+        updateLiveProcessingStep(stepMessages[stepIdx]);
+    }, 1600);
+
+    try {
+        const res = await fetch(`${API_BASE}/agent/command`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: cleanCmd, image: imageToSend })
+        });
+        const data = await res.json();
+
+        // Stop live processing animation & remove card
+        clearInterval(procInterval);
+        removeLiveProcessingCard();
+
+        const responseText = data.response || "Command processed.";
+        let actionsTaken = [];
+        if (Array.isArray(data.actions) && data.actions.length > 0) {
+            actionsTaken = data.actions;
+        } else if (data.action_taken) {
+            actionsTaken = [{
+                name: data.action_taken,
+                args: data.action_details ? { details: data.action_details } : {},
+                result: { status: "ok" }
+            }];
+        }
+        const thoughtProcess = data.thought || "";
+
+        // Add Bud-E response to chat log with Antigravity thoughts and action cards
+        addChatMessage('bude', responseText, actionsTaken, thoughtProcess);
+
+        // Visual and auditory confirmation
+        playCompletionChime();
+        const chatBox = document.getElementById('chat-log-box');
+        if (chatBox) {
+            chatBox.style.boxShadow = "0 0 20px rgba(0, 255, 136, 0.4)";
+            setTimeout(() => { chatBox.style.boxShadow = ""; }, 600);
+        }
+
+        if (actionsTaken.length > 0) {
+            showNotification(`✓ COMPLETED ${actionsTaken.length} ACTION(S) IN FUSION 360`);
+        }
+
+        // Speak aloud
+        speakVerbalResponse(responseText);
+
+        // Refresh telemetry & parameters immediately
+        fetchParameters();
+        fetchStatus();
+
+    } catch (err) {
+        clearInterval(procInterval);
+        removeLiveProcessingCard();
+        addChatMessage('system', `ERROR: Failed to connect to Bud-E Brain. (${err.message})`);
+    } finally {
+        isDispatching = false;
+        if (!isSpeaking) {
+            document.getElementById('ai-state-text').innerText = "IDLE // STANDBY";
+        }
+    }
+}
+
+function submitCommandInput() {
+    const input = document.getElementById('cmd-input');
+    const val = input ? input.value.trim() : "";
+    if (val || attachedImageBase64) {
+        dispatchAgentCommand(val);
+        if (input) input.value = "";
+    }
+}
+
+// --- VOICE & PTT CONTROLS ---
+function setVoiceMode(mode) {
+    currentVoiceMode = mode;
+    ['mode-active', 'mode-push', 'mode-mute'].forEach(id => {
+        const btn = document.getElementById(id);
+        if (btn) btn.classList.remove('active');
+    });
+
+    if (mode === 'active_listen') document.getElementById('mode-active').classList.add('active');
+    if (mode === 'push_to_talk') document.getElementById('mode-push').classList.add('active');
+    if (mode === 'mute_all') document.getElementById('mode-mute').classList.add('active');
+
+    const stateText = document.getElementById('ai-state-text');
+    if (mode === 'active_listen') {
+        stateText.innerText = "ACTIVE LISTENING // 'BUD-E'";
+        startListeningContinuous();
+    } else if (mode === 'push_to_talk') {
+        stateText.innerText = "STANDBY // PUSH-TO-TALK";
+        stopListening();
+    } else if (mode === 'mute_all') {
+        stateText.innerText = "AUDIO MUTED // SENSORS OFF";
+        stopListening();
+    }
+
+    fetch(`${API_BASE}/status/mode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: mode })
+    }).catch(() => {});
+}
+
+function startListeningContinuous() {
+    if (speechRecognizer) {
+        try { speechRecognizer.start(); } catch (e) {}
+    }
+}
+
+function stopListening() {
+    if (speechRecognizer) {
+        try { speechRecognizer.stop(); } catch (e) {}
+    }
+}
+
+function startPTT() {
+    startListeningSession();
+}
+
+function endPTT() {
+    finishSpeakingAndSend();
+}
+
+function initKeyboardHotkeys() {
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' && !e.repeat && document.activeElement.tagName !== 'INPUT') {
+            e.preventDefault();
+            if (isListening) {
+                finishSpeakingAndSend();
+            } else {
+                startListeningSession();
+            }
+        }
+        if (e.code === 'Enter' && isListening && document.activeElement.tagName !== 'INPUT') {
+            e.preventDefault();
+            finishSpeakingAndSend();
+        }
+        if (e.code === 'Escape' && isListening) {
+            cancelSpeaking();
+        }
+    });
+}
+
+// --- TELEMETRY & STATUS ---
+async function fetchStatus() {
+    try {
+        const res = await fetch(`${API_BASE}/status`);
+        const data = await res.json();
+        
+        const fusionEl = document.getElementById('fusion-status-val');
+        const syncBadge = document.getElementById('cad-sync-badge');
+        const activeDocEl = document.getElementById('active-doc-name');
+        const statusBadge = document.getElementById('status-fusion-badge');
+        const statusDoc = document.getElementById('status-fusion-doc');
+        const statusCount = document.getElementById('status-fusion-param-count');
+
+        if (data.fusion_connected) {
+            if (fusionEl) {
+                fusionEl.innerText = "ONLINE (LIVE)";
+                fusionEl.className = "t-val val-green";
+            }
+            if (syncBadge) {
+                syncBadge.innerText = "LIVE SYNC ACTIVE";
+                syncBadge.className = "sync-status live";
+            }
+            if (activeDocEl && data.fusion_info && data.fusion_info.active_document) {
+                activeDocEl.innerText = data.fusion_info.active_document;
+            }
+            if (statusBadge) {
+                statusBadge.innerText = "ONLINE (LIVE)";
+                statusBadge.className = "device-badge badge-online";
+            }
+            if (statusDoc && data.fusion_info && data.fusion_info.active_document) {
+                statusDoc.innerText = data.fusion_info.active_document;
+            }
+        } else {
+            if (fusionEl) {
+                fusionEl.innerText = "STANDBY (SHIFT+S)";
+                fusionEl.className = "t-val val-amber";
+            }
+            if (syncBadge) {
+                syncBadge.innerText = "LOCAL SIMULATION";
+                syncBadge.className = "sync-status";
+            }
+            if (statusBadge) {
+                statusBadge.innerText = "STANDBY";
+                statusBadge.className = "device-badge badge-standby";
+            }
+        }
+
+        if (statusCount && activeParameters) {
+            statusCount.innerText = `${activeParameters.length} active`;
+        }
+
+        if (data.network) {
+            currentLanUrl = data.network.lan_url || currentLanUrl;
+            const lanHostEl = document.getElementById('status-lan-hostname');
+            const lanUrlEl = document.getElementById('status-lan-url');
+            const lanFusionEl = document.getElementById('status-lan-fusion');
+            const stageLanUrlEl = document.getElementById('stage-cfg-lan-url');
+            const cfgLanUrlEl = document.getElementById('cfg-lan-url');
+            if (lanHostEl) lanHostEl.innerText = data.network.hostname || "--";
+            if (lanUrlEl) lanUrlEl.innerText = data.network.lan_url || currentLanUrl;
+            if (lanFusionEl) lanFusionEl.innerText = `${data.network.fusion_host || '127.0.0.1'}:${data.network.fusion_port || 49152}`;
+            if (stageLanUrlEl) stageLanUrlEl.value = data.network.lan_url || currentLanUrl;
+            if (cfgLanUrlEl) cfgLanUrlEl.value = data.network.lan_url || currentLanUrl;
+        }
+    } catch (err) {
+        // Backend offline
+    }
+}
+
+// --- LIVE PARAMETERS RIBBON ---
+async function fetchParameters() {
+    try {
+        const res = await fetch(`${API_BASE}/fusion/parameters`);
+        const data = await res.json();
+        activeParameters = data.parameters || [];
+        renderParameters();
+    } catch (err) {}
+}
+
+function renderParameters() {
+    const container = document.getElementById('parameters-container');
+    if (!container) return;
+
+    // Guard: Do not wipe or re-render if user is currently typing in an input or dragging a slider
+    if (document.activeElement && (
+        document.activeElement.classList.contains('param-text-input') ||
+        document.activeElement.classList.contains('param-slider')
+    )) {
+        return;
+    }
+
+    container.innerHTML = "";
+    activeParameters.forEach(p => {
+        const card = document.createElement('div');
+        card.className = "param-card";
+        if (selectedParamName === p.name) card.style.borderColor = "#00FF88";
+
+        const numVal = parseFloat(p.expression) || 10.0;
+        const minVal = Math.max(0.1, Math.floor(numVal * 0.2));
+        const maxVal = Math.ceil(numVal * 2.5);
+        const stepVal = numVal < 5 ? 0.1 : 1.0;
+
+        card.innerHTML = `
+            <div class="param-header">
+                <span class="param-name" onclick="selectParamForCalc('${escapeHtml(p.name)}')">${escapeHtml(p.name)}</span>
+                <div class="param-input-wrap">
+                    <input type="text" class="param-text-input" id="input-${p.name}" value="${escapeHtml(p.expression)}"
+                           data-param="${p.name}" data-unit="${p.unit || 'mm'}"
+                           onfocus="this.select()"
+                           onchange="commitParamText('${p.name}', this.value, '${p.unit || 'mm'}')"
+                           onkeydown="if(event.key==='Enter'){this.blur();}">
+                </div>
+            </div>
+            <div class="param-slider-row">
+                <button class="stepper-btn" onclick="stepParam('${p.name}', -${stepVal})">-</button>
+                <input type="range" class="param-slider" id="slider-${p.name}"
+                    min="${minVal}" max="${maxVal}" step="${stepVal}" value="${numVal}"
+                    oninput="onSliderInput('${p.name}', this.value, '${p.unit || 'mm'}')"
+                    onchange="commitParamSlider('${p.name}', this.value, '${p.unit || 'mm'}')">
+                <button class="stepper-btn" onclick="stepParam('${p.name}', ${stepVal})">+</button>
+            </div>
+        `;
+        container.appendChild(card);
+    });
+}
+
+function onSliderInput(name, val, unit) {
+    const input = document.getElementById(`input-${name}`);
+    if (input) {
+        input.value = `${parseFloat(val).toFixed(1)} ${unit}`.trim();
+    }
+}
+
+async function commitParamSlider(name, val, unit) {
+    const expr = `${parseFloat(val).toFixed(1)} ${unit}`.trim();
+    const param = activeParameters.find(p => p.name === name);
+    if (param) param.expression = expr;
+    await commitParamChange(name, expr, unit);
+}
+
+async function commitParamText(name, rawValue, defaultUnit) {
+    let cleanVal = (rawValue || '').trim();
+    if (!cleanVal) return;
+
+    // If pure number (e.g. "120" or "45.5"), append the parameter's default unit
+    if (/^-?\d+(\.\d+)?$/.test(cleanVal)) {
+        if (defaultUnit) cleanVal = `${cleanVal} ${defaultUnit}`;
+    }
+
+    // Update local cache
+    const param = activeParameters.find(p => p.name === name);
+    if (param) param.expression = cleanVal;
+
+    // Bidirectional sync: update slider if number is parseable
+    const parsedNum = parseFloat(cleanVal);
+    const slider = document.getElementById(`slider-${name}`);
+    if (slider && !isNaN(parsedNum)) {
+        let min = parseFloat(slider.min);
+        let max = parseFloat(slider.max);
+        if (parsedNum < min) slider.min = Math.max(0.1, Math.floor(parsedNum * 0.5));
+        if (parsedNum > max) slider.max = Math.ceil(parsedNum * 1.5);
+        slider.value = parsedNum;
+    }
+
+    await commitParamChange(name, cleanVal, defaultUnit);
+}
+
+async function commitParamChange(name, expr, unit) {
+    showNotification(`UPDATING FUSION: ${name} = ${expr}`);
+
+    try {
+        const res = await fetch(`${API_BASE}/fusion/parameters`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, expression: String(expr), unit: unit })
+        });
+        const data = await res.json();
+        if (data && data.status === 'ok') {
+            const param = activeParameters.find(p => p.name === name);
+            if (param) param.expression = String(expr);
+        }
+    } catch (err) {
+        console.error("Error committing parameter to Fusion:", err);
+    }
+}
+
+function stepParam(name, delta) {
+    const param = activeParameters.find(p => p.name === name);
+    if (!param) return;
+    const current = parseFloat(param.expression) || 10.0;
+    const unit = param.unit || 'mm';
+    const next = Math.max(0.1, current + delta);
+    const expr = `${next.toFixed(1)} ${unit}`.trim();
+    param.expression = expr;
+
+    const input = document.getElementById(`input-${name}`);
+    if (input) input.value = expr;
+
+    const slider = document.getElementById(`slider-${name}`);
+    if (slider) {
+        if (next < parseFloat(slider.min)) slider.min = Math.max(0.1, Math.floor(next * 0.5));
+        if (next > parseFloat(slider.max)) slider.max = Math.ceil(next * 1.5);
+        slider.value = next;
+    }
+
+    commitParamChange(name, expr, unit);
+}
+
+function selectParamForCalc(name) {
+    selectedParamName = name;
+    showNotification(`LINKED PARAMETER: ${name} (Keypad ready to SEND)`);
+    renderParameters();
+}
+
+// --- NEW PARAMETER MODAL ---
+function openNewParamModal() {
+    document.getElementById('new-param-modal').classList.add('open');
+}
+
+function closeNewParamModal() {
+    document.getElementById('new-param-modal').classList.remove('open');
+}
+
+async function submitNewParam() {
+    const name = document.getElementById('new-param-name').value.trim();
+    const expr = document.getElementById('new-param-expr').value.trim();
+    const unit = document.getElementById('new-param-unit').value;
+
+    if (!name || !expr) {
+        alert("Please enter both parameter name and expression.");
+        return;
+    }
+
+    await fetch(`${API_BASE}/fusion/parameters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, expression: expr, unit: unit })
+    });
+
+    closeNewParamModal();
+    fetchParameters();
+    showNotification(`NEW PARAMETER CREATED: ${name}`);
+}
+
+// --- FABRICATION ACTIONS ---
+async function dispatchBambu() {
+    showNotification("EXPORTING 3MF & PREPARING BAMBU H2D DISPATCH...");
+    try {
+        const res = await fetch(`${API_BASE}/fabrication/bambu`, { method: 'POST' });
+        const data = await res.json();
+        showNotification(`BAMBU EXPORT READY: ${data.file || 'bude_part.3mf'}`);
+    } catch (err) {
+        showNotification("BAMBU DISPATCH FAILED");
+    }
+}
+
+async function dispatchXTool() {
+    showNotification("GENERATING XTOOL P2S VECTOR WITH KERF (0.12mm)...");
+    try {
+        const res = await fetch(`${API_BASE}/fabrication/xtool`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kerf: 0.12 })
+        });
+        const data = await res.json();
+        showNotification("XTOOL SVG READY (RED: CUT | BLUE: SCORE | BLACK: ENGRAVE)");
+    } catch (err) {
+        showNotification("XTOOL DISPATCH FAILED");
+    }
+}
+
+async function captureViewport() {
+    showNotification("CAPTURING FUSION 360 3D VIEWPORT...");
+    try {
+        const res = await fetch(`${API_BASE}/fusion/viewport`, { method: 'POST' });
+        const data = await res.json();
+        if (data.result && data.result.image_path) {
+            showNotification(`CANVAS SNAP SAVED: ${data.result.image_path}`);
+        } else {
+            showNotification("VIEWPORT CAPTURE READY");
+        }
+    } catch (err) {
+        showNotification("VIEWPORT SNAP COMPLETE");
+    }
+}
+
+// ==========================================================================
+// DUAL-TIER WORKSPACE & WIDGET HIERARCHY (BUD-E v1.3.1)
+// Modules (Main Toolbar) -> Widgets (Sub-Toolbar) -> Stages (Stage View)
+// ==========================================================================
+
+const DEFAULT_WORKSPACE_CONFIG = {
+    version: "1.4.0",
+    activeModule: "build",
+    lastActiveWidgets: {
+        "build": "cad",
+        "notes": "notepad",
+        "buttons": "macros",
+        "system": "status"
+    },
+    modules: [
+        {
+            id: "build",
+            name: "BUILD",
+            icon: "📐",
+            widgets: ["cad", "calc", "viewport", "cam"]
+        },
+        {
+            id: "notes",
+            name: "NOTES",
+            icon: "📝",
+            widgets: ["notepad"]
+        },
+        {
+            id: "buttons",
+            name: "BUTTONS",
+            icon: "🎛️",
+            widgets: ["macros", "media", "clipboard"]
+        },
+        {
+            id: "system",
+            name: "SYSTEM",
+            icon: "⚙️",
+            widgets: ["status", "assistant", "settings", "configure"]
+        }
+    ],
+    widgetRegistry: {
+        "cad": { name: "CAD", icon: "📐", stageId: "stage-cad" },
+        "calc": { name: "CALC", icon: "🧮", stageId: "stage-calc" },
+        "viewport": { name: "3D VIEW", icon: "📸", stageId: "stage-viewport" },
+        "cam": { name: "DESK CAM", icon: "📹", stageId: "stage-camera" },
+        "notepad": { name: "NOTEPAD", icon: "📝", stageId: "stage-notepad" },
+        "macros": { name: "MACRO KEYPAD", icon: "⌨️", stageId: "stage-macros" },
+        "media": { name: "MEDIA", icon: "🎵", stageId: "stage-media" },
+        "clipboard": { name: "CLIP", icon: "📋", stageId: "stage-clipboard" },
+        "status": { name: "STATUS", icon: "📊", stageId: "stage-status" },
+        "assistant": { name: "ASSISTANT", icon: "🤖", stageId: "stage-assistant" },
+        "settings": { name: "SETTINGS", icon: "⚙️", stageId: "stage-settings" },
+        "configure": { name: "CONFIGURE", icon: "🧩", stageId: "stage-configure" }
+    }
+};
+
+let workspaceConfig = null;
+
+function loadWorkspaceConfig() {
+    try {
+        const stored = localStorage.getItem('bude_workspace_config');
+        if (stored) {
+            const parsed = JSON.parse(stored);
+            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
+                workspaceConfig = parsed;
+                workspaceConfig.version = "1.4.0";
+                workspaceConfig.widgetRegistry = { ...DEFAULT_WORKSPACE_CONFIG.widgetRegistry, ...(workspaceConfig.widgetRegistry || {}) };
+                return;
+            }
+        }
+    } catch (e) {
+        console.warn("[WORKSPACE] Failed to parse stored workspace config:", e);
+    }
+    workspaceConfig = JSON.parse(JSON.stringify(DEFAULT_WORKSPACE_CONFIG));
+    saveWorkspaceConfig();
+}
+
+function saveWorkspaceConfig() {
+    try {
+        localStorage.setItem('bude_workspace_config', JSON.stringify(workspaceConfig));
+    } catch (e) {
+        console.error("[WORKSPACE] Failed to save workspace config:", e);
+    }
+}
+
+function initWorkspaceSystem() {
+    loadWorkspaceConfig();
+    renderMainModuleBar();
+    renderSubWidgetBar();
+
+    const activeMod = workspaceConfig.modules.find(m => m.id === workspaceConfig.activeModule) || workspaceConfig.modules[0];
+    const activeWid = workspaceConfig.lastActiveWidgets[activeMod.id] || activeMod.widgets[0] || 'cad';
+    activateWidgetStage(activeWid, activeMod.name);
+}
+
+function renderMainModuleBar() {
+    const bar = document.getElementById('main-module-bar');
+    if (!bar) return;
+    if (!workspaceConfig) loadWorkspaceConfig();
+
+    bar.innerHTML = workspaceConfig.modules.map(mod => {
+        const isActive = mod.id === workspaceConfig.activeModule;
+        return `
+            <button class="module-tab-btn ${isActive ? 'active' : ''}" 
+                    id="module-btn-${mod.id}" 
+                    onclick="switchModule('${mod.id}')" 
+                    title="Module: ${mod.name}">
+                <span class="module-icon">${mod.icon}</span>
+                <span class="module-label">${mod.name}</span>
+            </button>
+        `;
+    }).join('');
+}
+
+function renderSubWidgetBar() {
+    const bar = document.getElementById('sub-widget-bar');
+    if (!bar) return;
+    if (!workspaceConfig) loadWorkspaceConfig();
+
+    const currentMod = workspaceConfig.modules.find(m => m.id === workspaceConfig.activeModule);
+    if (!currentMod) return;
+
+    const activeWidgetId = workspaceConfig.lastActiveWidgets[currentMod.id] || currentMod.widgets[0];
+
+    bar.innerHTML = currentMod.widgets.map(wId => {
+        const meta = workspaceConfig.widgetRegistry[wId] || { name: wId.toUpperCase(), icon: "📌" };
+        const isActive = wId === activeWidgetId;
+        return `
+            <button class="widget-tab-btn ${isActive ? 'active' : ''}" 
+                    id="widget-btn-${wId}" 
+                    onclick="switchWidget('${wId}')" 
+                    title="${meta.name}">
+                <span class="tab-icon">${meta.icon}</span>
+                <span class="tab-label">${meta.name}</span>
+            </button>
+        `;
+    }).join('');
+}
+
+function switchModule(moduleId) {
+    if (!workspaceConfig) loadWorkspaceConfig();
+    const mod = workspaceConfig.modules.find(m => m.id === moduleId);
+    if (!mod) return;
+
+    workspaceConfig.activeModule = moduleId;
+    
+    let targetWidget = workspaceConfig.lastActiveWidgets[moduleId];
+    if (!targetWidget || !mod.widgets.includes(targetWidget)) {
+        targetWidget = mod.widgets[0] || 'cad';
+    }
+    workspaceConfig.lastActiveWidgets[moduleId] = targetWidget;
+    saveWorkspaceConfig();
+
+    renderMainModuleBar();
+    renderSubWidgetBar();
+    activateWidgetStage(targetWidget, mod.name);
+}
+
+function switchWidget(widgetId) {
+    if (!workspaceConfig) loadWorkspaceConfig();
+    const currentModuleId = workspaceConfig.activeModule;
+    const currentMod = workspaceConfig.modules.find(m => m.id === currentModuleId);
+    
+    if (currentMod) {
+        workspaceConfig.lastActiveWidgets[currentModuleId] = widgetId;
+        saveWorkspaceConfig();
+        renderSubWidgetBar();
+        activateWidgetStage(widgetId, currentMod.name);
+    }
+}
+
+// Global alias for backwards compatibility
+function switchDockApp(appName) {
+    if (!workspaceConfig) loadWorkspaceConfig();
+    for (const mod of workspaceConfig.modules) {
+        if (mod.widgets.includes(appName)) {
+            workspaceConfig.activeModule = mod.id;
+            workspaceConfig.lastActiveWidgets[mod.id] = appName;
+            saveWorkspaceConfig();
+            renderMainModuleBar();
+            renderSubWidgetBar();
+            activateWidgetStage(appName, mod.name);
+            return;
+        }
+    }
+    activateWidgetStage(appName, "DECK");
+}
+
+function activateWidgetStage(widgetId, moduleName) {
+    // 1. Hide all stages and activate target
+    document.querySelectorAll('.stage-view').forEach(view => view.classList.remove('active'));
+    const meta = workspaceConfig?.widgetRegistry[widgetId] || { name: widgetId.toUpperCase() };
+    const targetStageId = meta?.stageId || `stage-${widgetId}`;
+    const stage = document.getElementById(targetStageId) || 
+                  document.getElementById(`stage-${widgetId}`) || 
+                  (widgetId === 'cam' ? document.getElementById('stage-camera') : null);
+    if (stage) {
+        stage.classList.add('active');
+    }
+
+    // 2. Update Breadcrumb
+    const bcMod = document.getElementById('bc-module-label');
+    const bcWid = document.getElementById('bc-widget-label');
+
+    if (bcMod) bcMod.innerText = (moduleName || workspaceConfig?.activeModule || "WORKSPACE").toUpperCase();
+    if (bcWid) bcWid.innerText = meta.name || widgetId.toUpperCase();
+
+    // 3. Stage-specific activations
+    if (widgetId === 'notepad') {
+        setTimeout(resizeStylusCanvas, 60);
+    } else if (widgetId === 'viewport') {
+        refreshViewportView();
+    } else if (widgetId === 'cad') {
+        fetchParameters();
+    } else if (widgetId === 'clipboard') {
+        fetchClipboard();
+    } else if (widgetId === 'media') {
+        fetchMediaInfo();
+    } else if (widgetId === 'status') {
+        pollStatusDashboard();
+    } else if (widgetId === 'settings') {
+        loadSettingsIntoStage();
+    } else if (widgetId === 'cam') {
+        initDeskCam();
+    } else if (widgetId === 'configure') {
+        renderConfiguratorUI();
+    }
+
+    showNotification(`${moduleName || 'WORKSPACE'} // ${meta.name}`);
+}
+
+// Configurator UI
+function renderConfiguratorUI() {
+    const container = document.getElementById('config-modules-editor');
+    if (!container) return;
+    if (!workspaceConfig) loadWorkspaceConfig();
+
+    const allWidgets = Object.keys(workspaceConfig.widgetRegistry);
+
+    container.innerHTML = workspaceConfig.modules.map(mod => {
+        const checkboxes = allWidgets.map(wId => {
+            const meta = workspaceConfig.widgetRegistry[wId];
+            const isChecked = mod.widgets.includes(wId);
+            return `
+                <label class="config-checkbox-label">
+                    <input type="checkbox" 
+                           data-module="${mod.id}" 
+                           data-widget="${wId}" 
+                           ${isChecked ? 'checked' : ''} 
+                           onchange="onConfigCheckboxChange('${mod.id}', '${wId}', this.checked)">
+                    <span>${meta.icon} ${meta.name}</span>
+                </label>
+            `;
+        }).join('');
+
+        return `
+            <div class="config-module-row">
+                <div class="config-module-title-bar">
+                    <span class="config-module-title">${mod.icon} MODULE: ${mod.name}</span>
+                    <span style="font-family: var(--font-mono); font-size: 10px; color: #6C92BF;">${mod.widgets.length} Widgets assigned</span>
+                </div>
+                <div class="config-widgets-checklist">
+                    ${checkboxes}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function onConfigCheckboxChange(moduleId, widgetId, isChecked) {
+    if (!workspaceConfig) loadWorkspaceConfig();
+    const mod = workspaceConfig.modules.find(m => m.id === moduleId);
+    if (!mod) return;
+
+    if (isChecked) {
+        if (!mod.widgets.includes(widgetId)) mod.widgets.push(widgetId);
+    } else {
+        mod.widgets = mod.widgets.filter(w => w !== widgetId);
+    }
+    saveWorkspaceConfig();
+    renderMainModuleBar();
+    renderSubWidgetBar();
+}
+
+function saveWorkspaceConfigFromUI() {
+    saveWorkspaceConfig();
+    renderMainModuleBar();
+    renderSubWidgetBar();
+    showNotification("WORKSPACE LAYOUT APPLIED & SAVED");
+}
+
+function resetWorkspaceConfigToDefaults() {
+    workspaceConfig = JSON.parse(JSON.stringify(DEFAULT_WORKSPACE_CONFIG));
+    saveWorkspaceConfig();
+    renderMainModuleBar();
+    renderSubWidgetBar();
+    renderConfiguratorUI();
+    const activeMod = workspaceConfig.modules[0];
+    activateWidgetStage(activeMod.widgets[0], activeMod.name);
+    showNotification("WORKSPACE RESET TO FACTORY DEFAULTS");
+}
+
+// Macro Execution
+function triggerMacro(action) {
+    showNotification(`MACRO: ${action.toUpperCase()}`);
+    try {
+        const audio = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+        osc.connect(gain);
+        gain.connect(audio.destination);
+        osc.frequency.setValueAtTime(880, audio.currentTime);
+        gain.gain.setValueAtTime(0.08, audio.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.08);
+        osc.start();
+        osc.stop(audio.currentTime + 0.08);
+    } catch(e) {}
+
+    if (action === 'extrude') {
+        sendMacroKey('e');
+    } else if (action === 'sketch') {
+        sendMacroKey('s');
+    } else if (action === 'dimension') {
+        sendMacroKey('d');
+    } else if (action === 'fillet') {
+        sendMacroKey('f');
+    } else if (action === 'press_pull') {
+        sendMacroKey('q');
+    } else if (action === 'measure') {
+        sendMacroKey('i');
+    } else if (action === 'fit_view') {
+        setCameraPreset('IsoTopRight');
+    } else if (action === 'undo') {
+        sendMacroKey('^z');
+    } else if (action === 'redo') {
+        sendMacroKey('^y');
+    } else if (action === 'snip') {
+        sendMacroKey('snip');
+    } else if (action === 'task_view') {
+        sendMacroKey('task_view');
+    } else if (action === 'show_desktop') {
+        sendMacroKey('show_desktop');
+    } else if (action === 'desktop_left') {
+        sendMacroKey('desktop_left');
+    } else if (action === 'desktop_right') {
+        sendMacroKey('desktop_right');
+    } else if (action === 'reconnect_fusion') {
+        fetchParameters();
+        fetchStatus();
+    }
+}
+
+async function sendMacroKey(macro) {
+    try {
+        await fetch(`${API_BASE}/system/macro`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ macro: macro })
+        });
+    } catch(e) {
+        console.warn("[MACRO] Failed to dispatch macro:", macro, e);
+    }
+}
+
+// Telemetry Status Poller
+async function pollStatusDashboard() {
+    fetchStatus();
+    fetchMediaInfo();
+    const stCount = document.getElementById('status-fusion-param-count');
+    if (stCount && activeParameters.length) {
+        stCount.innerText = `${activeParameters.length} active`;
+    }
+}
+
+// Settings Stage Functions
+async function loadSettingsIntoStage() {
+    try {
+        const res = await fetch(`${API_BASE}/config`);
+        const data = await res.json();
+        const keyInput = document.getElementById('stage-cfg-gemini-key');
+        const modelInput = document.getElementById('stage-cfg-model-select');
+        const locInput = document.getElementById('stage-cfg-location');
+
+        if (keyInput && data.masked_key) {
+            keyInput.placeholder = `Current Key: ${data.masked_key}`;
+        }
+        if (modelInput && data.model) {
+            modelInput.value = data.model;
+        }
+        if (locInput && data.location) {
+            locInput.value = data.location;
+        }
+        const fHostInput = document.getElementById('stage-cfg-fusion-host');
+        const fPortInput = document.getElementById('stage-cfg-fusion-port');
+        if (fHostInput && data.fusion_host) fHostInput.value = data.fusion_host;
+        if (fPortInput && data.fusion_port) fPortInput.value = data.fusion_port;
+    } catch(e) {}
+    populateStageVoiceSelect();
+}
+
+function copyLanUrl() {
+    const targetUrl = currentLanUrl || window.location.origin;
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(targetUrl).then(() => {
+            showNotification(`LAN URL COPIED: ${targetUrl}`);
+        }).catch(() => {
+            prompt("Copy this LAN URL for your laptop/tablet:", targetUrl);
+        });
+    } else {
+        prompt("Copy this LAN URL for your laptop/tablet:", targetUrl);
+    }
+}
+
+function populateStageVoiceSelect() {
+    const select = document.getElementById('stage-cfg-voice-select');
+    if (!select || !('speechSynthesis' in window)) return;
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices.length) return;
+
+    select.innerHTML = "";
+    voices.forEach((v) => {
+        if (v.lang.startsWith('en')) {
+            const opt = document.createElement('option');
+            opt.value = v.name;
+            opt.innerText = `${v.name} (${v.lang})`;
+            if (customVoiceName && v.name === customVoiceName) opt.selected = true;
+            select.appendChild(opt);
+        }
+    });
+}
+
+async function saveSettingsFromStage() {
+    const key = document.getElementById('stage-cfg-gemini-key').value.trim();
+    const model = document.getElementById('stage-cfg-model-select').value;
+    const loc = document.getElementById('stage-cfg-location').value.trim();
+    const fHost = (document.getElementById('stage-cfg-fusion-host') || {}).value || "";
+    const fPort = (document.getElementById('stage-cfg-fusion-port') || {}).value || "";
+
+    const payload = { model: model, location: loc };
+    if (key) payload.gemini_api_key = key;
+    if (fHost.trim()) payload.fusion_host = fHost.trim();
+    if (fPort.trim()) payload.fusion_port = fPort.trim();
+
+    try {
+        const res = await fetch(`${API_BASE}/config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        showNotification(data.has_key ? "GEMINI BRAIN CONNECTED SUCCESSFULLY!" : "SETTINGS SAVED");
+        if (data.has_key) {
+            speakVerbalResponse("Gemini AI brain online and connected. Ready for your workshop instructions.");
+        }
+    } catch (e) {
+        showNotification("FAILED TO SAVE SETTINGS");
+    }
+}
+
+function testStageVoicePreview() {
+    const select = document.getElementById('stage-cfg-voice-select');
+    const pitch = parseFloat(document.getElementById('stage-cfg-pitch').value) || 0.95;
+    const rate = parseFloat(document.getElementById('stage-cfg-rate').value) || 1.05;
+    const voiceName = select ? select.value : "";
+
+    customVoiceName = voiceName;
+    customPitch = pitch;
+    customRate = rate;
+
+    localStorage.setItem('bud_e_voice_name', customVoiceName);
+    localStorage.setItem('bud_e_voice_pitch', customPitch);
+    localStorage.setItem('bud_e_voice_rate', customRate);
+
+    speakVerbalResponse("Bud-E audio synthesizer configured. Ready for your workshop instructions.");
+}
+
+// --- ANTIGRAVITY LAUNCHER & HANDOFF ENGINE ---
+const BUD_E_HANDOFF_INSTRUCTIONS = `# BUD-E WORKSHOP ASSISTANT // ANTIGRAVITY SESSION HANDOFF
+
+## Project Overview
+You are working with the user on "Bud-E" (pronounced Buddy), an AI workshop assistant and hardware touch deck tailored for parametric CAD (Autodesk Fusion 360), digital fabrication (Bambu Lab 3D printers, xTool P2S laser cutters), and shop utilities.
+
+## Local Architecture & Live Bridges
+- Touch Deck Web HUD: http://127.0.0.1:8080
+- Autodesk Fusion 360 Socket Server: 127.0.0.1:49152
+- Backend Server: C:\\Users\\Ben Personal\\.gemini\\antigravity\\scratch\\bud-e\\services\\backend\\server.py
+- Active CAD Model: Parametric desk setup with 11 user parameters:
+  * desk_width (150 cm), desk_depth (60 cm), desk_thickness (2 cm)
+  * tv_width (96 cm), tv_height (55 cm), tv_thickness (3 cm), tv_elevation (7.5 cm), tv_back_distance (15.6 cm)
+  * touchscreen_length (32.7 cm), touchscreen_width (12 cm), test (10 mm)
+- Workspace Coordinates: Desk tabletop lies horizontally on XY plane, TV monitor stands vertically on XZ/YZ plane. Preferred camera preset: IsoTopRightViewOrientation.
+
+## Touch Deck Apps & Controls (http://127.0.0.1:8080)
+1. [📐 CAD]: Live parametric sliders synced directly with Fusion 360, 1-tap Bambu 3MF export & xTool dispatch.
+2. [🧮 CALC]: Keypad, fraction conversions (1/16" to 3/4"), metric/imperial switching, tap drill sizes (M2-M5), and "Send CAD" button to push calculated dimensions into Fusion parameters.
+3. [📝 NOTES]: Dual-mode drafting pad with stylus sketching canvas and text scratchpad.
+4. [🎵 MEDIA]: Windows SMTC Spotify player controller (Play/Pause, Track Skip, Volume) with live track info.
+5. [🤖 ASSISTANT]: Antigravity launcher & session handoff context.
+6. [📋 CLIP]: Windows clipboard history with 1-tap paste.
+7. [📸 3D VIEW]: Real-time Fusion 360 viewport snapshot viewer with camera orientation buttons (Isometric, Top, Front, Fit).
+
+## Design & Assistant Guidelines
+- Always prioritize parametric modeling in Fusion 360 so values can be adjusted from the HUD sliders.
+- Explicitly display parameter names, values, and units when creating or updating models.
+- Keep conversational responses concise, clear, and direct.`;
+
+function initHandoffPreview() {
+    const el = document.getElementById('handoff-preview-text');
+    if (el) {
+        el.innerText = BUD_E_HANDOFF_INSTRUCTIONS;
+    }
+}
+
+async function dockDualDeck(ratio = 0.67) {
+    const percent = Math.round(ratio * 100);
+    console.log(`[BUD-E HUD] Docking dual deck with ratio ${ratio} (${percent}% HUD)...`);
+    showNotification(`🖥️ DOCKING (${percent}% HUD / ${100 - percent}% AGY) & PINNING...`);
+    try {
+        const res = await fetch(`${API_BASE}/deck/dock`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ratio: ratio })
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+            showNotification(`✓ DOCKED (${percent}% / ${100 - percent}%) & PINNED TO ALL DESKTOPS!`);
+        } else {
+            showNotification("⚠️ DOCK NOTICE: " + (data.error || "Check secondary screen"));
+        }
+    } catch (err) {
+        console.error("[BUD-E HUD] Dock request error:", err);
+        showNotification("⚠️ DOCK TRIGGER ERROR (Check backend)");
+    }
+}
+
+function openAntigravity() {
+    console.log("[BUD-E HUD] Opening Antigravity web controller in new tab...");
+    showNotification("OPENING ANTIGRAVITY CONTROLLER...");
+    window.open('https://antigravity.google.com', '_blank');
+}
+
+async function copyHandoffInstructions() {
+    console.log("[BUD-E HUD] Copying Bud-E handoff instructions to clipboard...");
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(BUD_E_HANDOFF_INSTRUCTIONS);
+        } else {
+            await fetch(`${API_BASE}/clipboard`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: BUD_E_HANDOFF_INSTRUCTIONS })
+            });
+        }
+        showNotification("📋 COPIED HANDOFF INSTRUCTIONS! Paste into new Antigravity session");
+    } catch (e) {
+        console.error("[BUD-E HUD] Failed to copy handoff instructions:", e);
+        showNotification(`CLIPBOARD ERROR: ${e.message}`);
+    }
+}
+
+async function refreshViewportView() {
+    const img = document.getElementById('stage-viewport-img');
+    const emptyNotice = document.getElementById('viewport-empty-notice');
+    if (img) {
+        console.log("[BUD-E HUD] Refreshing 3D Viewport canvas snapshot...");
+        img.src = `${API_BASE}/fusion/viewport/image?t=${Date.now()}`;
+        img.onload = () => {
+            img.style.display = 'block';
+            if (emptyNotice) emptyNotice.style.display = 'none';
+        };
+    }
+}
+
+async function setCameraOrientation(preset) {
+    console.log(`[BUD-E HUD] Setting camera orientation preset: ${preset}`);
+    showNotification(`SETTING CAMERA: ${preset.toUpperCase()}...`);
+    try {
+        const res = await fetch(`${API_BASE}/fusion/camera`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ preset: preset })
+        });
+        const data = await res.json();
+        console.log(`[BUD-E HUD] Camera orientation response:`, data);
+        showNotification(`CAMERA ORIENTED TO ${preset.toUpperCase()}`);
+        setTimeout(refreshViewportView, 600);
+    } catch (e) {
+        console.error("[BUD-E HUD] Camera preset error:", e);
+        showNotification(`CAMERA ERROR: ${e.message}`);
+    }
+}
+
+// --- SPOTIFY & WINDOWS MEDIA REMOTE ---
+function updateSpotifyUI(data) {
+    if (!data) return;
+    const titleEl = document.getElementById('spotify-track-title');
+    const artistEl = document.getElementById('spotify-track-artist');
+    const pillEl = document.getElementById('spotify-status-pill');
+
+    if (titleEl && data.title) {
+        titleEl.innerText = data.title;
+    }
+    if (artistEl && data.artist) {
+        artistEl.innerText = `${data.artist}${data.album ? ' — ' + data.album : ''}`;
+    }
+    if (pillEl) {
+        if (data.playback_status) {
+            pillEl.innerText = data.playback_status.toUpperCase();
+            const isPlaying = data.playback_status.toLowerCase() === 'playing';
+            pillEl.style.background = isPlaying ? 'rgba(0,255,136,0.2)' : 'rgba(255,170,0,0.2)';
+            pillEl.style.color = isPlaying ? 'var(--accent-green)' : '#FFAA00';
+            pillEl.style.border = isPlaying ? '1px solid rgba(0,255,136,0.5)' : '1px solid rgba(255,170,0,0.5)';
+        } else if (data.status === 'ok') {
+            pillEl.innerText = 'ONLINE';
+        }
+    }
+
+    // Telemetry Dashboard card sync
+    const stTrack = document.getElementById('status-spotify-track');
+    const stArtist = document.getElementById('status-spotify-artist');
+    const stState = document.getElementById('status-spotify-state');
+    const stBadge = document.getElementById('status-spotify-badge');
+
+    if (stTrack && data.title) stTrack.innerText = data.title;
+    if (stArtist && data.artist) stArtist.innerText = `${data.artist}${data.album ? ' — ' + data.album : ''}`;
+    if (stState && data.playback_status) stState.innerText = data.playback_status.toUpperCase();
+    if (stBadge && data.playback_status) {
+        const isPlaying = data.playback_status.toLowerCase() === 'playing';
+        stBadge.innerText = isPlaying ? 'PLAYING' : 'PAUSED';
+        stBadge.className = isPlaying ? 'device-badge badge-online' : 'device-badge badge-standby';
+    }
+}
+
+async function fetchMediaInfo() {
+    try {
+        const res = await fetch(`${API_BASE}/media/info`);
+        const data = await res.json();
+        if (data && data.status === 'ok') {
+            updateSpotifyUI(data);
+        }
+    } catch (e) {
+        // silent polling
+    }
+}
+
+async function sendMediaControl(action) {
+    console.log(`[BUD-E HUD] Dispatching Spotify / Media Action: ${action}`);
+    try {
+        const res = await fetch(`${API_BASE}/media/control`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: action })
+        });
+        const data = await res.json();
+        console.log(`[BUD-E HUD] Media control API response:`, data);
+        if (data && data.title) {
+            updateSpotifyUI(data);
+        } else {
+            setTimeout(fetchMediaInfo, 300);
+        }
+        const labels = {
+            'play_pause': 'SPOTIFY: PLAY / PAUSE ⏯',
+            'next': 'SPOTIFY: NEXT TRACK ⏭',
+            'prev': 'SPOTIFY: PREVIOUS TRACK ⏮',
+            'vol_up': 'VOLUME + 🔊',
+            'vol_down': 'VOLUME - 🔉',
+            'mute': 'MUTE TOGGLED 🔇'
+        };
+        showNotification(labels[action] || `MEDIA: ${action.toUpperCase()}`);
+    } catch (e) {
+        console.error("[BUD-E HUD] Media control request failed:", e);
+        showNotification(`MEDIA ERROR: ${e.message}`);
+    }
+}
+
+// --- QUICK SCRATCHPAD FUNCTIONS ---
+function copyQuickNotes() {
+    const el = document.getElementById('quick-scratchpad-input');
+    if (el && el.value) {
+        navigator.clipboard.writeText(el.value);
+        showNotification("SCRATCHPAD COPIED TO CLIPBOARD");
+    }
+}
+
+function clearQuickNotes() {
+    const el = document.getElementById('quick-scratchpad-input');
+    if (el) {
+        el.value = "";
+        showNotification("SCRATCHPAD CLEARED");
+    }
+}
+
+function pasteLastClipboardToNotes() {
+    const el = document.getElementById('quick-scratchpad-input');
+    if (clipboardHistory && clipboardHistory.length > 0 && el) {
+        const lastClip = clipboardHistory[0];
+        el.value = (el.value ? el.value + "\n" : "") + lastClip;
+        showNotification("PASTED LATEST CLIPBOARD INTO SCRATCHPAD");
+    } else {
+        showNotification("NO CLIPBOARD HISTORY AVAILABLE");
+    }
+}
+
+// --- UNIT CONVERSION FOR CALCULATOR ---
+function calcConvert(fromUnit, toUnit) {
+    const val = parseFloat(calcCurrent) || 0;
+    let res = val;
+    if (fromUnit === 'mm' && toUnit === 'in') res = val / 25.4;
+    else if (fromUnit === 'in' && toUnit === 'mm') res = val * 25.4;
+    else if (fromUnit === 'cm' && toUnit === 'in') res = val / 2.54;
+    else if (fromUnit === 'in' && toUnit === 'cm') res = val * 2.54;
+    else if (fromUnit === 'mm' && toUnit === 'cm') res = val / 10.0;
+    else if (fromUnit === 'cm' && toUnit === 'mm') res = val * 10.0;
+
+    calcCurrent = String(Math.round(res * 1000) / 1000);
+    calcPrev = `${val} ${fromUnit} →`;
+    updateCalcDisplay();
+    showNotification(`CONVERTED: ${val} ${fromUnit} = ${calcCurrent} ${toUnit}`);
+}
+
+// --- NOTEPAD (DRAW / TEXT MODE) ---
+let currentNotepadMode = 'draw';
+function switchNotepadMode(mode) {
+    currentNotepadMode = mode;
+    const canvasWrap = document.getElementById('notepad-canvas-wrapper');
+    const textWrap = document.getElementById('notepad-text-wrapper');
+    const btnDraw = document.getElementById('btn-note-draw');
+    const btnText = document.getElementById('btn-note-text');
+
+    if (mode === 'draw') {
+        if (canvasWrap) canvasWrap.style.display = 'flex';
+        if (textWrap) textWrap.style.display = 'none';
+        if (btnDraw) btnDraw.classList.add('active');
+        if (btnText) btnText.classList.remove('active');
+        resizeStylusCanvas();
+    } else {
+        if (canvasWrap) canvasWrap.style.display = 'none';
+        if (textWrap) textWrap.style.display = 'flex';
+        if (btnDraw) btnDraw.classList.remove('active');
+        if (btnText) btnText.classList.add('active');
+    }
+}
+
+function copyNotepadContent() {
+    if (currentNotepadMode === 'text') {
+        const textarea = document.getElementById('notepad-textarea');
+        if (textarea && textarea.value) {
+            navigator.clipboard.writeText(textarea.value);
+            showNotification("TEXT NOTES COPIED TO CLIPBOARD");
+        } else {
+            showNotification("NO TEXT NOTES TO COPY");
+        }
+    } else {
+        const canvas = document.getElementById('stylus-canvas');
+        if (canvas) {
+            canvas.toBlob((blob) => {
+                if (blob && navigator.clipboard && navigator.clipboard.write) {
+                    navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                    showNotification("DRAWING COPIED TO CLIPBOARD (IMAGE)");
+                } else {
+                    showNotification("CLIPBOARD IMAGE WRITE NOT SUPPORTED");
+                }
+            });
+        }
+    }
+}
+
+// Clipboard
+async function fetchClipboard() {
+    try {
+        const res = await fetch(`${API_BASE}/clipboard`);
+        const data = await res.json();
+        renderClipboard(data.history || []);
+    } catch (err) {}
+}
+
+function renderClipboard(items) {
+    const container = document.getElementById('clipboard-items-container');
+    if (!container) return;
+
+    if (!items.length) {
+        container.innerHTML = `<div class="empty-state">No recent clipboard items detected. Copy text to see it appear.</div>`;
+        return;
+    }
+
+    container.innerHTML = "";
+    items.forEach(text => {
+        const card = document.createElement('div');
+        card.className = "clipboard-card";
+        const snippet = text.length > 36 ? text.substring(0, 36) + "..." : text;
+
+        card.innerHTML = `
+            <span class="clip-snippet" title="${text}">${snippet}</span>
+            <button class="clip-paste-btn" onclick="triggerPaste('${encodeURIComponent(text)}')">PASTE</button>
+        `;
+        container.appendChild(card);
+    });
+}
+
+async function triggerPaste(encodedText) {
+    const text = decodeURIComponent(encodedText);
+    showNotification(`PASTING TO ACTIVE WINDOW: "${text.substring(0, 20)}..."`);
+    await fetch(`${API_BASE}/clipboard/paste`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: text, simulate_paste: true })
+    });
+}
+
+// Calculator
+let calcCurrent = "0";
+let calcPrev = "";
+let calcOperator = null;
+
+function calcNum(n) {
+    if (calcCurrent === "0" && n !== ".") calcCurrent = n;
+    else calcCurrent += n;
+    updateCalcDisplay();
+}
+
+function calcOp(op) {
+    if (calcCurrent === "") return;
+    calcOperator = op;
+    calcPrev = calcCurrent;
+    calcCurrent = "";
+    updateCalcDisplay();
+}
+
+function calcEquals() {
+    if (!calcOperator || !calcPrev || calcCurrent === "") return;
+    const a = parseFloat(calcPrev);
+    const b = parseFloat(calcCurrent);
+    let res = 0;
+    if (calcOperator === '+') res = a + b;
+    else if (calcOperator === '-') res = a - b;
+    else if (calcOperator === '*') res = a * b;
+    else if (calcOperator === '/') res = b !== 0 ? a / b : "ERR";
+
+    calcCurrent = String(typeof res === 'number' ? Math.round(res * 1000) / 1000 : res);
+    calcOperator = null;
+    calcPrev = "";
+    updateCalcDisplay();
+}
+
+function calcClear() {
+    calcCurrent = "0";
+    calcPrev = "";
+    calcOperator = null;
+    updateCalcDisplay();
+}
+
+function calcBackspace() {
+    if (calcCurrent.length > 1) calcCurrent = calcCurrent.slice(0, -1);
+    else calcCurrent = "0";
+    updateCalcDisplay();
+}
+
+function calcFraction(fracStr) {
+    const [num, den] = fracStr.split('/').map(Number);
+    const inches = num / den;
+    const mm = inches * 25.4;
+    calcCurrent = String(Math.round(mm * 1000) / 1000);
+    calcPrev = `${fracStr}" =`;
+    updateCalcDisplay();
+    showNotification(`FRACTION TO METRIC: ${fracStr}" = ${calcCurrent} mm`);
+}
+
+function setTapDrill(label) {
+    const match = label.match(/\(([\d\.]+)mm\)/);
+    if (match) {
+        calcCurrent = match[1];
+        calcPrev = label.split(' ')[0] + " Tap Drill =";
+        updateCalcDisplay();
+    }
+}
+
+function sendCalcToCAD() {
+    const targetParam = selectedParamName || (activeParameters[0] ? activeParameters[0].name : 'box_width');
+    commitParamChange(targetParam, calcCurrent, 'mm');
+    showNotification(`CAD UPDATED: ${targetParam} = ${calcCurrent} mm`);
+}
+
+function updateCalcDisplay() {
+    document.getElementById('calc-main-disp').innerText = calcCurrent;
+    document.getElementById('calc-history-disp').innerText = calcPrev ? `${calcPrev} ${calcOperator || ''}` : "\u00A0";
+}
+
+// --- NOTIFICATION BANNER ---
+let notifTimeout;
+function showNotification(msg) {
+    const el = document.getElementById('footer-notification');
+    if (!el) return;
+    el.innerText = `// ${msg}`;
+    el.style.color = "#00FF88";
+    clearTimeout(notifTimeout);
+    notifTimeout = setTimeout(() => {
+        el.innerText = "BUD-E ONLINE // READY TO MAKE";
+        el.style.color = "#6C92BF";
+    }, 4000);
+}
+
+// --- GEMINI SETTINGS MODAL ---
+async function openSettingsModal() {
+    try {
+        const res = await fetch(`${API_BASE}/config`);
+        const data = await res.json();
+        if (data.masked_key) {
+            document.getElementById('cfg-gemini-key').placeholder = `Current Key: ${data.masked_key}`;
+        }
+        if (data.model) document.getElementById('cfg-model-select').value = data.model;
+        if (data.location) document.getElementById('cfg-location').value = data.location;
+        const fHost = document.getElementById('cfg-fusion-host');
+        const fPort = document.getElementById('cfg-fusion-port');
+        if (fHost && data.fusion_host) fHost.value = data.fusion_host;
+        if (fPort && data.fusion_port) fPort.value = data.fusion_port;
+    } catch (e) {}
+    const cfgLanEl = document.getElementById('cfg-lan-url');
+    if (cfgLanEl) cfgLanEl.value = currentLanUrl || window.location.origin;
+    document.getElementById('settings-modal').classList.add('open');
+}
+
+function closeSettingsModal() {
+    document.getElementById('settings-modal').classList.remove('open');
+}
+
+async function saveSettings() {
+    const key = document.getElementById('cfg-gemini-key').value.trim();
+    const model = document.getElementById('cfg-model-select').value;
+    const loc = document.getElementById('cfg-location').value.trim();
+    const fHost = (document.getElementById('cfg-fusion-host') || {}).value || "";
+    const fPort = (document.getElementById('cfg-fusion-port') || {}).value || "";
+
+    const payload = { model: model, location: loc };
+    if (key) payload.gemini_api_key = key;
+    if (fHost.trim()) payload.fusion_host = fHost.trim();
+    if (fPort.trim()) payload.fusion_port = fPort.trim();
+
+    try {
+        const res = await fetch(`${API_BASE}/config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        closeSettingsModal();
+        showNotification(data.has_key ? "GEMINI BRAIN CONNECTED SUCCESSFULLY!" : "SETTINGS SAVED");
+        if (data.has_key) {
+            speakVerbalResponse("Gemini AI brain online and connected. How can I help you in the workshop today?");
+        }
+    } catch (e) {
+        showNotification("FAILED TO SAVE SETTINGS");
+    }
+}
+
+// --- PORTRAIT ORIENTATION TOGGLE (720x2560 SIMULATION) ---
+function toggleOrientation() {
+    const container = document.querySelector('.deck-container');
+    const isPortrait = container.classList.toggle('portrait-mode');
+    const btn = document.getElementById('orient-toggle-btn');
+    if (btn) btn.innerText = isPortrait ? "💻 WIDE DOCK" : "📱 PORTRAIT DOCK";
+    localStorage.setItem('bud_e_orientation', isPortrait ? 'portrait' : 'wide');
+    showNotification(isPortrait ? "ORIENTATION: 720x2560 PORTRAIT (LEFT-HAND TOUCH)" : "ORIENTATION: 2560x720 ULTRA-WIDE");
+    setTimeout(resizeStylusCanvas, 100);
+}
+
+function restoreOrientation() {
+    const saved = localStorage.getItem('bud_e_orientation');
+    if (saved === 'portrait') {
+        const container = document.querySelector('.deck-container');
+        if (container) container.classList.add('portrait-mode');
+        const btn = document.getElementById('orient-toggle-btn');
+        if (btn) btn.innerText = "💻 WIDE DOCK";
+    }
+}
+
+// --- LEFT-HANDED STYLUS DRAFTING NOTEPAD ---
+let stylusCtx = null;
+let isDrawing = false;
+let lastX = 0;
+let lastY = 0;
+
+function initStylusCanvas() {
+    const canvas = document.getElementById('stylus-canvas');
+    if (!canvas) return;
+    stylusCtx = canvas.getContext('2d');
+    resizeStylusCanvas();
+
+    window.addEventListener('resize', resizeStylusCanvas);
+
+    canvas.addEventListener('pointerdown', (e) => {
+        isDrawing = true;
+        const rect = canvas.getBoundingClientRect();
+        lastX = e.clientX - rect.left;
+        lastY = e.clientY - rect.top;
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+        if (!isDrawing) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        stylusCtx.strokeStyle = "#00F0FF";
+        stylusCtx.lineWidth = 2.5;
+        stylusCtx.lineCap = "round";
+        stylusCtx.shadowBlur = 6;
+        stylusCtx.shadowColor = "#00F0FF";
+
+        stylusCtx.beginPath();
+        stylusCtx.moveTo(lastX, lastY);
+        stylusCtx.lineTo(x, y);
+        stylusCtx.stroke();
+
+        lastX = x;
+        lastY = y;
+    });
+
+    const stopDraw = () => { isDrawing = false; };
+    canvas.addEventListener('pointerup', stopDraw);
+    canvas.addEventListener('pointercancel', stopDraw);
+}
+
+function resizeStylusCanvas() {
+    const canvas = document.getElementById('stylus-canvas');
+    if (!canvas || !canvas.parentElement) return;
+    canvas.width = canvas.parentElement.clientWidth || 300;
+    canvas.height = canvas.parentElement.clientHeight || 280;
+}
+
+function clearNotepad() {
+    const canvas = document.getElementById('stylus-canvas');
+    if (canvas && stylusCtx) {
+        stylusCtx.clearRect(0, 0, canvas.width, canvas.height);
+        showNotification("STYLUS DRAFTING PAD CLEARED");
+    }
+}
+
+function sendSketchToBudE() {
+    const canvas = document.getElementById('stylus-canvas');
+    if (!canvas) return;
+    const b64 = canvas.toDataURL('image/jpeg', 0.85);
+    showNotification("SENDING STYLUS SKETCH TO BUD-E GEMINI BRAIN...");
+    dispatchAgentCommand("Look at this sketch I drew on my stylus notepad and tell me what you see or how to model it.", b64);
+}
+
+// --- VOICE PREFERENCES & CUSTOMIZATION ---
+let customVoiceName = "";
+let customPitch = 0.95;
+let customRate = 1.05;
+
+function loadVoicePreferences() {
+    customVoiceName = localStorage.getItem('bud_e_voice_name') || "";
+    customPitch = parseFloat(localStorage.getItem('bud_e_voice_pitch')) || 0.95;
+    customRate = parseFloat(localStorage.getItem('bud_e_voice_rate')) || 1.05;
+
+    if ('speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = populateVoiceSelect;
+        populateVoiceSelect();
+    }
+}
+
+function populateVoiceSelect() {
+    const select = document.getElementById('cfg-voice-select');
+    if (!select || !('speechSynthesis' in window)) return;
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices.length) return;
+
+    select.innerHTML = "";
+    voices.forEach((v) => {
+        if (v.lang.startsWith('en')) {
+            const opt = document.createElement('option');
+            opt.value = v.name;
+            opt.innerText = `${v.name} (${v.lang})`;
+            if (customVoiceName && v.name === customVoiceName) opt.selected = true;
+            select.appendChild(opt);
+        }
+    });
+}
+
+function testVoicePreview() {
+    const select = document.getElementById('cfg-voice-select');
+    const pitch = parseFloat(document.getElementById('cfg-pitch').value) || 0.95;
+    const rate = parseFloat(document.getElementById('cfg-rate').value) || 1.05;
+    const voiceName = select ? select.value : "";
+
+    customVoiceName = voiceName;
+    customPitch = pitch;
+    customRate = rate;
+
+    localStorage.setItem('bud_e_voice_name', customVoiceName);
+    localStorage.setItem('bud_e_voice_pitch', customPitch);
+    localStorage.setItem('bud_e_voice_rate', customRate);
+
+    speakVerbalResponse("Greetings. Bud-E audio synthesizer configured. Ready for your workshop instructions.");
+}
+
+// ==========================================================================
+// OVERHEAD DESK CAMERA // VISION-TO-CAD ENGINE (BUD-E v1.3.0)
+// Live Feed -> 4-Point Homography -> Crop & Markup -> Antigravity Handoff
+// ==========================================================================
+
+let deskCamStream = null;
+let deskCamVideo = null;
+let deskCamCalibCanvas = null;
+let deskCamCalibCtx = null;
+let isCalibratingCam = true;
+let activeCalibDragIndex = -1;
+
+// 4 Grid Corner Points (Normalized 0..1 coordinates relative to video frame)
+let calibCorners = [
+    { x: 0.18, y: 0.20 }, // Top-Left
+    { x: 0.82, y: 0.20 }, // Top-Right
+    { x: 0.88, y: 0.82 }, // Bottom-Right
+    { x: 0.12, y: 0.82 }  // Bottom-Left
+];
+
+let calibGridInches = 10.0;     // Configurable physical reference: 6", 8", 10", 12", 14"
+const RECTIFIED_PPI = 100;      // 100 pixels per inch on rectified canvas
+
+// Digital Zoom & Pan Viewport State
+let liveCamZoom = 1.0;          // 1.0x to 3.5x digital zoom
+let liveCamPanX = 0.5;          // Normalized center X (0..1)
+let liveCamPanY = 0.5;          // Normalized center Y (0..1)
+
+// Desk Cam Display Canvas & Live Stream State
+let deskCamDisplayCanvas = null;
+let deskCamDisplayCtx = null;
+let liveRenderAnimId = null;
+let availableVideoDevices = [];
+let activeVideoDeviceIndex = 0;
+let lastBlackFrameCheckTime = 0;
+
+function setCalibGridSize(val) {
+    calibGridInches = parseFloat(val) || 10.0;
+    drawCalibrationOverlay();
+    showNotification(`CALIBRATION GRID SET TO: ${calibGridInches}" × ${calibGridInches}"`);
+}
+
+function adjustDeskCamZoom(delta) {
+    liveCamZoom = Math.max(1.0, Math.min(3.5, Math.round((liveCamZoom + delta) * 100) / 100));
+    const lbl = document.getElementById('cam-zoom-display');
+    if (lbl) lbl.innerText = `${liveCamZoom.toFixed(2)}x`;
+    showNotification(`CAM ZOOM: ${liveCamZoom.toFixed(2)}x`);
+}
+
+function resetDeskCamZoom() {
+    liveCamZoom = 1.0;
+    liveCamPanX = 0.5;
+    liveCamPanY = 0.5;
+    const lbl = document.getElementById('cam-zoom-display');
+    if (lbl) lbl.innerText = "1.0x";
+    showNotification("CAM ZOOM RESET (1.0x)");
+}
+
+function panDeskCam(dx, dy) {
+    if (liveCamZoom <= 1.0) {
+        showNotification("ZOOM IN TO ENABLE PANNING");
+        return;
+    }
+    liveCamPanX = Math.max(0, Math.min(1.0, liveCamPanX + dx));
+    liveCamPanY = Math.max(0, Math.min(1.0, liveCamPanY + dy));
+}
+
+// Markup State
+let markupCanvas = null;
+let markupCtx = null;
+let isDrawingMarkup = false;
+let currentMarkupColor = '#00F0FF';
+let markupTool = 'pen';
+let lastMarkupX = 0;
+let lastMarkupY = 0;
+
+// Crop State
+let isCropMode = false;
+let cropBox = { x: 250, y: 250, w: 500, h: 500 };
+let isDraggingCrop = false;
+let isResizingCrop = false;
+let activeCropHandle = null;
+let cropDragStartX = 0;
+let cropDragStartY = 0;
+let cropBoxStart = null;
+
+async function initDeskCam() {
+    deskCamVideo = document.getElementById('desk-cam-video');
+    deskCamDisplayCanvas = document.getElementById('desk-cam-display-canvas');
+    deskCamCalibCanvas = document.getElementById('cam-calibration-canvas');
+    if (!deskCamVideo || !deskCamCalibCanvas) return;
+
+    if (deskCamDisplayCanvas) {
+        deskCamDisplayCtx = deskCamDisplayCanvas.getContext('2d');
+    }
+    deskCamCalibCtx = deskCamCalibCanvas.getContext('2d');
+
+    // Load saved calibration points if any
+    try {
+        const saved = localStorage.getItem('bude_cam_calib_pts');
+        if (saved) calibCorners = JSON.parse(saved);
+    } catch(e) {}
+
+    // Setup interactive overlay listeners once
+    setupCalibrationInteraction();
+    setupCropInteraction();
+    setupMarkupInteraction();
+
+    // Tap feed container to ensure video plays if browser autoplay was delayed
+    const feedContainer = document.getElementById('cam-feed-container');
+    if (feedContainer) {
+        feedContainer.onclick = () => {
+            if (deskCamVideo && deskCamVideo.paused) {
+                deskCamVideo.play().catch(e => console.warn(e));
+            }
+        };
+    }
+
+    window.removeEventListener('resize', resizeCalibrationCanvas);
+    window.addEventListener('resize', resizeCalibrationCanvas);
+
+    // Step 1: Start stream first (triggers browser permission dialog if needed)
+    await startDeskCamStream();
+
+    // Step 2: Now that permission is granted, enumerate actual device labels and IDs
+    await populateCameraDevices();
+
+    // Step 3: Begin live render loop to display canvas
+    startLiveRenderLoop();
+}
+
+async function populateCameraDevices() {
+    try {
+        const select = document.getElementById('desk-cam-device-select');
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        availableVideoDevices = devices.filter(d => d.kind === 'videoinput');
+
+        console.log("[DESK CAM] Enumerated video devices:", availableVideoDevices);
+
+        if (select) {
+            select.innerHTML = '';
+            availableVideoDevices.forEach((dev, idx) => {
+                const opt = document.createElement('option');
+                opt.value = dev.deviceId;
+                opt.innerText = dev.label ? `${idx + 1}: ${dev.label}` : `Camera ${idx + 1}`;
+                select.appendChild(opt);
+            });
+        }
+
+        // Smart Camera Selection:
+        // Priority 1: Match 'nexigo', 'hd webcam', 'usb video', 'overhead', 'external'
+        let preferredIndex = -1;
+        preferredIndex = availableVideoDevices.findIndex(d => {
+            const l = (d.label || "").toLowerCase();
+            return l.includes('nexigo') || l.includes('hd webcam') || l.includes('usb camera') || l.includes('overhead');
+        });
+
+        // Priority 2: If we have multiple cameras and device 0 looks like a built-in laptop cam, prefer device 1
+        if (preferredIndex === -1 && availableVideoDevices.length >= 2) {
+            const dev0 = (availableVideoDevices[0].label || "").toLowerCase();
+            if (dev0.includes('integrated') || dev0.includes('internal') || dev0.includes('pc camera') || dev0.includes('facetime')) {
+                preferredIndex = 1;
+            }
+        }
+
+        // If a preferred camera was identified and isn't currently active, switch to it
+        if (preferredIndex !== -1 && preferredIndex !== activeVideoDeviceIndex) {
+            activeVideoDeviceIndex = preferredIndex;
+            if (select) select.selectedIndex = preferredIndex;
+            console.log("[DESK CAM] Switching to preferred overhead camera:", availableVideoDevices[preferredIndex].label);
+            await startDeskCamStream(availableVideoDevices[preferredIndex].deviceId);
+        } else if (select && availableVideoDevices.length > 0) {
+            select.selectedIndex = activeVideoDeviceIndex;
+        }
+    } catch (e) {
+        console.warn("[DESK CAM] Error in populateCameraDevices:", e);
+    }
+}
+
+async function startDeskCamStream(deviceId) {
+    const statusPill = document.getElementById('cam-stream-status');
+    const warningEl = document.getElementById('cam-black-warning');
+    if (statusPill) statusPill.innerText = "CONNECTING TO CAMERA STREAM...";
+    if (warningEl) warningEl.style.display = "none";
+
+    if (deskCamStream) {
+        try {
+            deskCamStream.getTracks().forEach(t => t.stop());
+        } catch(e) {}
+        deskCamStream = null;
+    }
+
+    // Multi-tier constraints fallback to guarantee connection across any driver
+    const constraintsList = [
+        // Level 1: Preferred 1080p
+        {
+            video: deviceId 
+                ? { deviceId: { ideal: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+                : { width: { ideal: 1920 }, height: { ideal: 1080 } },
+            audio: false
+        },
+        // Level 2: 720p fallback
+        {
+            video: deviceId 
+                ? { deviceId: { ideal: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+                : { width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+        },
+        // Level 3: Basic video capture
+        {
+            video: deviceId ? { deviceId: { ideal: deviceId } } : true,
+            audio: false
+        }
+    ];
+
+    let stream = null;
+    let lastErr = null;
+
+    for (const c of constraintsList) {
+        try {
+            console.log("[DESK CAM] Requesting getUserMedia:", c);
+            stream = await navigator.mediaDevices.getUserMedia(c);
+            if (stream) break;
+        } catch(err) {
+            console.warn("[DESK CAM] Constraint attempt failed:", err);
+            lastErr = err;
+        }
+    }
+
+    if (!stream) {
+        console.error("[DESK CAM] All getUserMedia attempts failed:", lastErr);
+        if (statusPill) statusPill.innerText = "CAMERA ACCESS FAILED // CHECK WINDOWS PERMISSIONS";
+        showNotification("CAMERA FAILED TO START");
+        return;
+    }
+
+    deskCamStream = stream;
+    if (deskCamVideo) {
+        deskCamVideo.srcObject = deskCamStream;
+        deskCamVideo.setAttribute('playsinline', '');
+        deskCamVideo.setAttribute('autoplay', '');
+        deskCamVideo.muted = true;
+
+        const onFrameReady = () => {
+            console.log(`[DESK CAM] Frame ready: ${deskCamVideo.videoWidth}x${deskCamVideo.videoHeight}`);
+            startLiveRenderLoop();
+            resizeCalibrationCanvas();
+            drawCalibrationOverlay();
+        };
+
+        deskCamVideo.onloadedmetadata = onFrameReady;
+        deskCamVideo.oncanplay = onFrameReady;
+        deskCamVideo.onplaying = onFrameReady;
+
+        try {
+            await deskCamVideo.play();
+        } catch(playErr) {
+            console.warn("[DESK CAM] video.play() error:", playErr);
+        }
+
+        // Safety poll to ensure canvas matches the rendered stream
+        setTimeout(() => {
+            if (deskCamVideo && deskCamVideo.videoWidth > 0) {
+                onFrameReady();
+            }
+        }, 300);
+    }
+}
+
+function startLiveRenderLoop() {
+    if (liveRenderAnimId) {
+        cancelAnimationFrame(liveRenderAnimId);
+        liveRenderAnimId = null;
+    }
+
+    deskCamDisplayCanvas = document.getElementById('desk-cam-display-canvas');
+    if (!deskCamDisplayCanvas || !deskCamVideo) return;
+    deskCamDisplayCtx = deskCamDisplayCanvas.getContext('2d');
+
+    const warningEl = document.getElementById('cam-black-warning');
+    const statusPill = document.getElementById('cam-stream-status');
+
+    function renderLoop(timestamp) {
+        if (deskCamVideo && deskCamVideo.readyState >= 2 && deskCamVideo.videoWidth > 0) {
+            const vW = deskCamVideo.videoWidth;
+            const vH = deskCamVideo.videoHeight;
+
+            if (deskCamDisplayCanvas.width !== vW || deskCamDisplayCanvas.height !== vH) {
+                deskCamDisplayCanvas.width = vW;
+                deskCamDisplayCanvas.height = vH;
+                resizeCalibrationCanvas();
+            }
+
+            // Digital Zoom & Pan Viewport Crop
+            const cropW = vW / liveCamZoom;
+            const cropH = vH / liveCamZoom;
+            const maxOffsetX = vW - cropW;
+            const maxOffsetY = vH - cropH;
+            const srcX = Math.max(0, Math.min(maxOffsetX, maxOffsetX * liveCamPanX));
+            const srcY = Math.max(0, Math.min(maxOffsetY, maxOffsetY * liveCamPanY));
+
+            deskCamDisplayCtx.drawImage(deskCamVideo, srcX, srcY, cropW, cropH, 0, 0, vW, vH);
+
+            // Periodically check for pure black frame (e.g. lens shutter closed or wrong cam)
+            if (timestamp - lastBlackFrameCheckTime > 800) {
+                lastBlackFrameCheckTime = timestamp;
+                checkBlackFrameAndAlert(deskCamDisplayCtx, deskCamDisplayCanvas.width, deskCamDisplayCanvas.height, warningEl, statusPill);
+            }
+        }
+
+        const camStage = document.getElementById('stage-camera') || document.getElementById('stage-cam');
+        if (camStage && camStage.classList.contains('active')) {
+            liveRenderAnimId = requestAnimationFrame(renderLoop);
+        }
+    }
+
+    liveRenderAnimId = requestAnimationFrame(renderLoop);
+}
+
+function checkBlackFrameAndAlert(ctx, width, height, warningEl, statusPill) {
+    if (!ctx || width < 20 || height < 20) return;
+    try {
+        const sampleW = 20;
+        const sampleH = 20;
+        const startX = Math.floor((width - sampleW) / 2);
+        const startY = Math.floor((height - sampleH) / 2);
+        const imgData = ctx.getImageData(startX, startY, sampleW, sampleH);
+        const d = imgData.data;
+
+        let totalBrightness = 0;
+        const count = d.length / 4;
+        for (let i = 0; i < d.length; i += 4) {
+            totalBrightness += (d[i] + d[i+1] + d[i+2]) / 3;
+        }
+        const avgBrightness = totalBrightness / count;
+
+        const devName = availableVideoDevices[activeVideoDeviceIndex] 
+            ? (availableVideoDevices[activeVideoDeviceIndex].label || `CAMERA ${activeVideoDeviceIndex + 1}`) 
+            : "DESK CAM";
+
+        if (avgBrightness < 6.0) {
+            // Dark / black frame detected
+            if (warningEl) warningEl.style.display = "block";
+            if (statusPill) {
+                statusPill.innerText = `⚠️ BLANK FRAME (${width}x${height}) // ${devName.toUpperCase()}`;
+                statusPill.style.borderColor = "#FF9900";
+                statusPill.style.color = "#FFB300";
+            }
+        } else {
+            // Optical light verified
+            if (warningEl) warningEl.style.display = "none";
+            if (statusPill) {
+                statusPill.innerText = `LIVE // ${devName.toUpperCase()} // ${width}x${height} // 1" GRID READY`;
+                statusPill.style.borderColor = "var(--accent-green)";
+                statusPill.style.color = "var(--accent-green)";
+            }
+        }
+    } catch (e) {
+        console.warn("[DESK CAM] Black frame sample error:", e);
+    }
+}
+
+async function cycleNextCamera() {
+    if (!availableVideoDevices || availableVideoDevices.length === 0) {
+        showNotification("NO CAMERAS DETECTED");
+        return;
+    }
+    activeVideoDeviceIndex = (activeVideoDeviceIndex + 1) % availableVideoDevices.length;
+    const nextDev = availableVideoDevices[activeVideoDeviceIndex];
+    console.log(`[DESK CAM] Switching to camera [${activeVideoDeviceIndex + 1}/${availableVideoDevices.length}]:`, nextDev.label);
+
+    const select = document.getElementById('desk-cam-device-select');
+    if (select) select.value = nextDev.deviceId;
+
+    showNotification(`CAM [${activeVideoDeviceIndex + 1}/${availableVideoDevices.length}]: ${nextDev.label || `CAM ${activeVideoDeviceIndex + 1}`}`);
+    await startDeskCamStream(nextDev.deviceId);
+}
+
+function switchDeskCamera(deviceId) {
+    if (availableVideoDevices && availableVideoDevices.length > 0) {
+        const idx = availableVideoDevices.findIndex(d => d.deviceId === deviceId);
+        if (idx !== -1) activeVideoDeviceIndex = idx;
+    }
+    startDeskCamStream(deviceId);
+}
+
+function resizeCalibrationCanvas() {
+    if (!deskCamCalibCanvas) return;
+    const displayCanvas = document.getElementById('desk-cam-display-canvas');
+    const container = document.getElementById('cam-feed-container');
+
+    if (displayCanvas && container) {
+        const dRect = displayCanvas.getBoundingClientRect();
+        const cRect = container.getBoundingClientRect();
+        if (dRect.width > 20 && dRect.height > 20) {
+            deskCamCalibCanvas.width = dRect.width;
+            deskCamCalibCanvas.height = dRect.height;
+            deskCamCalibCanvas.style.width = `${dRect.width}px`;
+            deskCamCalibCanvas.style.height = `${dRect.height}px`;
+            deskCamCalibCanvas.style.top = `${dRect.top - cRect.top}px`;
+            deskCamCalibCanvas.style.left = `${dRect.left - cRect.left}px`;
+            deskCamCalibCanvas.style.transform = 'none';
+            drawCalibrationOverlay();
+            return;
+        }
+    }
+
+    const cRect = container ? container.getBoundingClientRect() : null;
+    const w = cRect && cRect.width > 50 ? cRect.width : 640;
+    const h = cRect && cRect.height > 50 ? cRect.height : 480;
+
+    deskCamCalibCanvas.width = w;
+    deskCamCalibCanvas.height = h;
+    deskCamCalibCanvas.style.width = `${w}px`;
+    deskCamCalibCanvas.style.height = `${h}px`;
+    deskCamCalibCanvas.style.transform = 'translate(-50%, -50%)';
+    deskCamCalibCanvas.style.top = '50%';
+    deskCamCalibCanvas.style.left = '50%';
+
+    drawCalibrationOverlay();
+}
+
+function toggleCameraCalibration() {
+    isCalibratingCam = !isCalibratingCam;
+    const btn = document.getElementById('btn-cam-calib-toggle');
+    if (btn) btn.innerText = isCalibratingCam ? "📐 HIDE GRID" : "📐 CALIBRATE GRID";
+    resizeCalibrationCanvas();
+    drawCalibrationOverlay();
+}
+
+function resetCalibrationPoints() {
+    calibCorners = [
+        { x: 0.18, y: 0.20 },
+        { x: 0.82, y: 0.20 },
+        { x: 0.88, y: 0.82 },
+        { x: 0.12, y: 0.82 }
+    ];
+    localStorage.removeItem('bude_cam_calib_pts');
+    drawCalibrationOverlay();
+    showNotification("CALIBRATION CORNERS RESET");
+}
+
+function drawCalibrationOverlay() {
+    if (!deskCamCalibCtx || !deskCamCalibCanvas) return;
+    const W = deskCamCalibCanvas.width;
+    const H = deskCamCalibCanvas.height;
+
+    deskCamCalibCtx.clearRect(0, 0, W, H);
+    if (!isCalibratingCam) return;
+
+    const pts = calibCorners.map(p => ({ x: p.x * W, y: p.y * H }));
+
+    // Compute projective homography from unit square [0,1]^2 to screen quad
+    const unitSquare = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+    const H_grid = findHomography(unitSquare, pts);
+
+    // Draw boundary quad
+    deskCamCalibCtx.save();
+    deskCamCalibCtx.strokeStyle = "#00F0FF";
+    deskCamCalibCtx.lineWidth = 2.5;
+    deskCamCalibCtx.beginPath();
+    deskCamCalibCtx.moveTo(pts[0].x, pts[0].y);
+    deskCamCalibCtx.lineTo(pts[1].x, pts[1].y);
+    deskCamCalibCtx.lineTo(pts[2].x, pts[2].y);
+    deskCamCalibCtx.lineTo(pts[3].x, pts[3].y);
+    deskCamCalibCtx.closePath();
+    deskCamCalibCtx.stroke();
+    deskCamCalibCtx.fillStyle = "rgba(0, 240, 255, 0.06)";
+    deskCamCalibCtx.fill();
+
+    // Draw perspective-projected grid subdivisions (accounts for multi-axis tilt)
+    if (H_grid) {
+        deskCamCalibCtx.strokeStyle = "rgba(0, 240, 255, 0.35)";
+        deskCamCalibCtx.lineWidth = 1.2;
+
+        const numSub = Math.round(calibGridInches);
+        for (let i = 1; i < numSub; i++) {
+            const t = i / numSub;
+
+            // Horizontal perspective grid line
+            deskCamCalibCtx.beginPath();
+            for (let s = 0; s <= 10; s++) {
+                const pt = projectPoint(H_grid, { x: s / 10, y: t });
+                if (s === 0) deskCamCalibCtx.moveTo(pt.x, pt.y);
+                else deskCamCalibCtx.lineTo(pt.x, pt.y);
+            }
+            deskCamCalibCtx.stroke();
+
+            // Vertical perspective grid line
+            deskCamCalibCtx.beginPath();
+            for (let s = 0; s <= 10; s++) {
+                const pt = projectPoint(H_grid, { x: t, y: s / 10 });
+                if (s === 0) deskCamCalibCtx.moveTo(pt.x, pt.y);
+                else deskCamCalibCtx.lineTo(pt.x, pt.y);
+            }
+            deskCamCalibCtx.stroke();
+        }
+    }
+
+    // Draw corner pins with physical grid labels
+    const cornerLabels = [
+        "TL (0, 0)",
+        `TR (${calibGridInches}", 0)`,
+        `BR (${calibGridInches}", ${calibGridInches}")`,
+        `BL (0, ${calibGridInches}")`
+    ];
+
+    pts.forEach((p, idx) => {
+        deskCamCalibCtx.fillStyle = activeCalibDragIndex === idx ? "#00FF88" : "#00F0FF";
+        deskCamCalibCtx.beginPath();
+        deskCamCalibCtx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+        deskCamCalibCtx.fill();
+        deskCamCalibCtx.strokeStyle = "#040916";
+        deskCamCalibCtx.lineWidth = 2.5;
+        deskCamCalibCtx.stroke();
+
+        // Label with background pill for high contrast over physical grid
+        deskCamCalibCtx.font = "bold 11px Rajdhani, monospace";
+        const txt = cornerLabels[idx];
+        const tw = deskCamCalibCtx.measureText(txt).width;
+        deskCamCalibCtx.fillStyle = "rgba(4, 9, 22, 0.85)";
+        deskCamCalibCtx.fillRect(p.x + 10, p.y - 12, tw + 8, 16);
+        deskCamCalibCtx.fillStyle = "#FFF";
+        deskCamCalibCtx.fillText(txt, p.x + 14, p.y);
+    });
+
+    deskCamCalibCtx.restore();
+}
+
+function setupCalibrationInteraction() {
+    if (!deskCamCalibCanvas) return;
+
+    function getCanvasPos(e) {
+        const rect = deskCamCalibCanvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+            x: clientX - rect.left,
+            y: clientY - rect.top,
+            normX: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+            normY: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
+        };
+    }
+
+    function onPointerDown(e) {
+        if (!isCalibratingCam) return;
+        const pos = getCanvasPos(e);
+        const W = deskCamCalibCanvas.width;
+        const H = deskCamCalibCanvas.height;
+
+        let closestIdx = -1;
+        let minDist = 30;
+        calibCorners.forEach((p, idx) => {
+            const dist = Math.hypot(p.x * W - pos.x, p.y * H - pos.y);
+            if (dist < minDist) {
+                minDist = dist;
+                closestIdx = idx;
+            }
+        });
+
+        if (closestIdx !== -1) {
+            activeCalibDragIndex = closestIdx;
+            e.preventDefault();
+        }
+    }
+
+    function onPointerMove(e) {
+        if (activeCalibDragIndex === -1) return;
+        const pos = getCanvasPos(e);
+        calibCorners[activeCalibDragIndex] = { x: pos.normX, y: pos.normY };
+        drawCalibrationOverlay();
+        e.preventDefault();
+    }
+
+    function onPointerUp() {
+        if (activeCalibDragIndex !== -1) {
+            activeCalibDragIndex = -1;
+            drawCalibrationOverlay();
+            localStorage.setItem('bude_cam_calib_pts', JSON.stringify(calibCorners));
+        }
+    }
+
+    deskCamCalibCanvas.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('mousemove', onPointerMove);
+    window.addEventListener('mouseup', onPointerUp);
+
+    deskCamCalibCanvas.addEventListener('touchstart', onPointerDown, { passive: false });
+    window.addEventListener('touchmove', onPointerMove, { passive: false });
+    window.addEventListener('touchend', onPointerUp);
+}
+
+// Gaussian Elimination Solver for 8x8 Linear System
+function solveGaussian(A, b) {
+    const n = A.length;
+    const M = [];
+    for (let i = 0; i < n; i++) M.push([...A[i], b[i]]);
+    for (let i = 0; i < n; i++) {
+        let maxRow = i;
+        for (let k = i + 1; k < n; k++) {
+            if (Math.abs(M[k][i]) > Math.abs(M[maxRow][i])) maxRow = k;
+        }
+        const tmp = M[i]; M[i] = M[maxRow]; M[maxRow] = tmp;
+        const pivot = M[i][i];
+        if (Math.abs(pivot) < 1e-12) return null;
+        for (let j = i; j <= n; j++) M[i][j] /= pivot;
+        for (let k = 0; k < n; k++) {
+            if (k === i) continue;
+            const factor = M[k][i];
+            for (let j = i; j <= n; j++) M[k][j] -= factor * M[i][j];
+        }
+    }
+    const x = [];
+    for (let i = 0; i < n; i++) x.push(M[i][n]);
+    return x;
+}
+
+// Computes 3x3 Homography Matrix H such that dst ~ H * src
+function findHomography(src, dst) {
+    const A = [];
+    const b = [];
+    for (let i = 0; i < 4; i++) {
+        const sx = src[i].x, sy = src[i].y;
+        const dx = dst[i].x, dy = dst[i].y;
+        A.push([sx, sy, 1, 0, 0, 0, -dx * sx, -dx * sy]);
+        b.push(dx);
+        A.push([0, 0, 0, sx, sy, 1, -dy * sx, -dy * sy]);
+        b.push(dy);
+    }
+    const h = solveGaussian(A, b);
+    if (!h) return null;
+    return [
+        [h[0], h[1], h[2]],
+        [h[3], h[4], h[5]],
+        [h[6], h[7], 1.0]
+    ];
+}
+
+// Perspective Project Point through 3x3 Homography Matrix
+function projectPoint(H, p) {
+    const x = H[0][0] * p.x + H[0][1] * p.y + H[0][2];
+    const y = H[1][0] * p.x + H[1][1] * p.y + H[1][2];
+    const w = H[2][0] * p.x + H[2][1] * p.y + H[2][2];
+    return { x: x / w, y: y / w };
+}
+
+// Pure 4-Point Homography Perspective Bilinear Unwarper
+function warpPerspectiveHomography(srcCanvas, dstCanvas, srcQuad, outW, outH) {
+    const srcCtx = srcCanvas.getContext('2d');
+    const dstCtx = dstCanvas.getContext('2d');
+
+    const srcW = srcCanvas.width;
+    const srcH = srcCanvas.height;
+
+    const srcImgData = srcCtx.getImageData(0, 0, srcW, srcH);
+    const srcPixels = srcImgData.data;
+
+    const dstImgData = dstCtx.createImageData(outW, outH);
+    const dstPixels = dstImgData.data;
+
+    const dstSquare = [
+        { x: 0, y: 0 },
+        { x: outW, y: 0 },
+        { x: outW, y: outH },
+        { x: 0, y: outH }
+    ];
+
+    // H_inv maps destination pixel (x, y) -> source image coordinate (u, v)
+    const H_inv = findHomography(dstSquare, srcQuad);
+    if (!H_inv) {
+        console.error("[HOMOGRAPHY] Failed to compute inverse perspective matrix");
+        return;
+    }
+
+    const m00 = H_inv[0][0], m01 = H_inv[0][1], m02 = H_inv[0][2];
+    const m10 = H_inv[1][0], m11 = H_inv[1][1], m12 = H_inv[1][2];
+    const m20 = H_inv[2][0], m21 = H_inv[2][1], m22 = H_inv[2][2];
+
+    let dstIdx = 0;
+    for (let y = 0; y < outH; y++) {
+        for (let x = 0; x < outW; x++) {
+            const w = m20 * x + m21 * y + m22;
+            const invW = 1.0 / w;
+            const u = (m00 * x + m01 * y + m02) * invW;
+            const v = (m10 * x + m11 * y + m12) * invW;
+
+            if (u >= 0 && u < srcW - 1 && v >= 0 && v < srcH - 1) {
+                const u0 = u | 0, v0 = v | 0;
+                const u1 = u0 + 1, v1 = v0 + 1;
+                const fu = u - u0, fv = v - v0;
+                const w00 = (1 - fu) * (1 - fv);
+                const w10 = fu * (1 - fv);
+                const w01 = (1 - fu) * fv;
+                const w11 = fu * fv;
+
+                const i00 = (v0 * srcW + u0) << 2;
+                const i10 = (v0 * srcW + u1) << 2;
+                const i01 = (v1 * srcW + u0) << 2;
+                const i11 = (v1 * srcW + u1) << 2;
+
+                dstPixels[dstIdx]     = (w00 * srcPixels[i00]     + w10 * srcPixels[i10]     + w01 * srcPixels[i01]     + w11 * srcPixels[i11]) | 0;
+                dstPixels[dstIdx + 1] = (w00 * srcPixels[i00 + 1] + w10 * srcPixels[i10 + 1] + w01 * srcPixels[i01 + 1] + w11 * srcPixels[i11 + 1]) | 0;
+                dstPixels[dstIdx + 2] = (w00 * srcPixels[i00 + 2] + w10 * srcPixels[i10 + 2] + w01 * srcPixels[i01 + 2] + w11 * srcPixels[i11 + 2]) | 0;
+                dstPixels[dstIdx + 3] = 255;
+            } else {
+                dstPixels[dstIdx + 3] = 0;
+            }
+            dstIdx += 4;
+        }
+    }
+
+    dstCtx.putImageData(dstImgData, 0, 0);
+}
+
+// 4-Point Homography Perspective Warp
+function snapAndRectifyDeskCam() {
+    const sourceEl = (deskCamDisplayCanvas && deskCamDisplayCanvas.width > 0) ? deskCamDisplayCanvas : deskCamVideo;
+    const srcW = sourceEl ? (sourceEl.videoWidth || sourceEl.width || 0) : 0;
+    const srcH = sourceEl ? (sourceEl.videoHeight || sourceEl.height || 0) : 0;
+
+    if (!sourceEl || srcW === 0 || srcH === 0) {
+        showNotification("CAMERA NOT READY");
+        return;
+    }
+
+    showNotification("RECTIFYING PERSPECTIVE HOMOGRAPHY (1:1 SCALE)...");
+
+    // Offscreen raw snapshot canvas (captures current live view with digital zoom)
+    const rawCanvas = document.createElement('canvas');
+    rawCanvas.width = srcW;
+    rawCanvas.height = srcH;
+    const rawCtx = rawCanvas.getContext('2d');
+    rawCtx.drawImage(sourceEl, 0, 0, rawCanvas.width, rawCanvas.height);
+
+    // Target rectified canvas
+    const rectifiedSize = Math.round(calibGridInches * RECTIFIED_PPI);
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    rectCanvas.width = rectifiedSize;
+    rectCanvas.height = rectifiedSize;
+
+    // Corner positions in source display canvas pixels
+    const srcQuad = calibCorners.map(p => ({
+        x: p.x * rawCanvas.width,
+        y: p.y * rawCanvas.height
+    }));
+
+    // Pure Homography Bilinear Backward Mapping
+    warpPerspectiveHomography(rawCanvas, rectCanvas, srcQuad, rectifiedSize, rectifiedSize);
+
+    // Draw subtle 1-inch reference grid lines & scale ruler
+    const rectCtx = rectCanvas.getContext('2d');
+    drawRectifiedGridOverlay(rectCtx, rectifiedSize, rectifiedSize, RECTIFIED_PPI);
+
+    // Switch Views to Markup Container
+    document.getElementById('cam-feed-container').style.display = 'none';
+    document.getElementById('cam-markup-container').style.display = 'flex';
+    document.getElementById('cam-live-controls').style.display = 'none';
+    document.getElementById('cam-markup-controls').style.display = 'flex';
+
+    // Initialize Markup Canvas with matching resolution
+    initMarkupCanvas(rectifiedSize, rectifiedSize);
+    initCropBox(rectifiedSize, rectifiedSize);
+
+    showNotification("IMAGE RECTIFIED // READY FOR CROP & MARKUP");
+}
+
+function drawRectifiedGridOverlay(ctx, W, H, ppi) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(0, 240, 255, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.font = "12px Share Tech Mono, monospace";
+    ctx.fillStyle = "rgba(0, 240, 255, 0.7)";
+
+    for (let x = ppi; x < W; x += ppi) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+        ctx.fillText(`${x / ppi}"`, x + 4, 14);
+    }
+    for (let y = ppi; y < H; y += ppi) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+        ctx.fillText(`${y / ppi}"`, 4, y - 4);
+    }
+    ctx.restore();
+}
+
+// Markup System
+function initMarkupCanvas(W, H) {
+    markupCanvas = document.getElementById('cam-markup-canvas');
+    if (!markupCanvas) return;
+    markupCanvas.width = W;
+    markupCanvas.height = H;
+    markupCtx = markupCanvas.getContext('2d');
+    markupCtx.clearRect(0, 0, W, H);
+}
+
+function setupMarkupInteraction() {
+    const canvas = document.getElementById('cam-markup-canvas');
+    if (!canvas) return;
+
+    function getCoords(e) {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return {
+            x: (clientX - rect.left) * scaleX,
+            y: (clientY - rect.top) * scaleY
+        };
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+        if (isCropMode) return;
+        isDrawingMarkup = true;
+        const p = getCoords(e);
+        lastMarkupX = p.x;
+        lastMarkupY = p.y;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+        if (!isDrawingMarkup || isCropMode) return;
+        const p = getCoords(e);
+        markupCtx.save();
+        markupCtx.strokeStyle = currentMarkupColor;
+        markupCtx.lineWidth = 4;
+        markupCtx.lineCap = 'round';
+        markupCtx.lineJoin = 'round';
+        markupCtx.beginPath();
+        markupCtx.moveTo(lastMarkupX, lastMarkupY);
+        markupCtx.lineTo(p.x, p.y);
+        markupCtx.stroke();
+        markupCtx.restore();
+        lastMarkupX = p.x;
+        lastMarkupY = p.y;
+    });
+
+    window.addEventListener('mouseup', () => { isDrawingMarkup = false; });
+
+    canvas.addEventListener('touchstart', (e) => {
+        if (isCropMode) return;
+        isDrawingMarkup = true;
+        const p = getCoords(e);
+        lastMarkupX = p.x;
+        lastMarkupY = p.y;
+    }, { passive: false });
+
+    window.addEventListener('touchmove', (e) => {
+        if (!isDrawingMarkup || isCropMode) return;
+        const p = getCoords(e);
+        markupCtx.save();
+        markupCtx.strokeStyle = currentMarkupColor;
+        markupCtx.lineWidth = 4;
+        markupCtx.lineCap = 'round';
+        markupCtx.lineJoin = 'round';
+        markupCtx.beginPath();
+        markupCtx.moveTo(lastMarkupX, lastMarkupY);
+        markupCtx.lineTo(p.x, p.y);
+        markupCtx.stroke();
+        markupCtx.restore();
+        lastMarkupX = p.x;
+        lastMarkupY = p.y;
+    }, { passive: false });
+
+    window.addEventListener('touchend', () => { isDrawingMarkup = false; });
+}
+
+function setMarkupTool(tool) {
+    markupTool = tool;
+    if (isCropMode) toggleCropMode();
+    document.querySelectorAll('#cam-markup-controls .cyber-mini-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('btn-tool-pen')?.classList.add('active');
+    if (markupCanvas) {
+        markupCanvas.classList.toggle('drawing-active', tool === 'pen');
+    }
+}
+
+function setMarkupColor(color) {
+    currentMarkupColor = color;
+    document.querySelectorAll('.markup-color-picker .color-dot').forEach(d => d.classList.remove('active'));
+    if (color === '#00F0FF') document.querySelector('.dot-cyan')?.classList.add('active');
+    else if (color === '#00FF88') document.querySelector('.dot-green')?.classList.add('active');
+    else if (color === '#FFB300') document.querySelector('.dot-yellow')?.classList.add('active');
+    else if (color === '#FF2D55') document.querySelector('.dot-red')?.classList.add('active');
+}
+
+function clearMarkup() {
+    if (markupCtx && markupCanvas) {
+        markupCtx.clearRect(0, 0, markupCanvas.width, markupCanvas.height);
+        showNotification("MARKUP CLEARED");
+    }
+}
+
+// Crop Box Tool
+function initCropBox(W, H) {
+    cropBox = {
+        x: Math.round(W * 0.2),
+        y: Math.round(H * 0.2),
+        w: Math.round(W * 0.6),
+        h: Math.round(H * 0.6)
+    };
+    updateCropBoxDOM();
+}
+
+function toggleCropMode() {
+    isCropMode = !isCropMode;
+    const cropEl = document.getElementById('cam-crop-box');
+    const cropBtn = document.getElementById('btn-tool-crop');
+    if (cropEl) cropEl.style.display = isCropMode ? 'block' : 'none';
+    if (cropBtn) cropBtn.classList.toggle('active', isCropMode);
+    if (isCropMode) {
+        updateCropBoxDOM();
+        showNotification("CROP MODE: DRAG CORNERS OR BOX TO ISOLATE OBJECT");
+    }
+}
+
+function updateCropBoxDOM() {
+    const cropEl = document.getElementById('cam-crop-box');
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!cropEl || !rectCanvas) return;
+
+    const rW = rectCanvas.clientWidth;
+    const rH = rectCanvas.clientHeight;
+    const scaleX = rW / rectCanvas.width;
+    const scaleY = rH / rectCanvas.height;
+
+    cropEl.style.left = `${cropBox.x * scaleX}px`;
+    cropEl.style.top = `${cropBox.y * scaleY}px`;
+    cropEl.style.width = `${cropBox.w * scaleX}px`;
+    cropEl.style.height = `${cropBox.h * scaleY}px`;
+
+    const dimTag = document.getElementById('crop-dim-tag');
+    if (dimTag) {
+        const inW = (cropBox.w / RECTIFIED_PPI).toFixed(2);
+        const inH = (cropBox.h / RECTIFIED_PPI).toFixed(2);
+        dimTag.innerText = `${inW}" × ${inH}"`;
+    }
+}
+
+function setupCropInteraction() {
+    const cropEl = document.getElementById('cam-crop-box');
+    if (!cropEl) return;
+
+    cropEl.addEventListener('mousedown', (e) => {
+        if (e.target.classList.contains('crop-handle')) {
+            isResizingCrop = true;
+            activeCropHandle = e.target.className.split(' ').find(c => c.startsWith('handle-')).replace('handle-', '');
+        } else {
+            isDraggingCrop = true;
+        }
+        cropDragStartX = e.clientX;
+        cropDragStartY = e.clientY;
+        cropBoxStart = { ...cropBox };
+        e.stopPropagation();
+        e.preventDefault();
+    });
+
+    window.addEventListener('mousemove', (e) => {
+        if (!isDraggingCrop && !isResizingCrop) return;
+        const rectCanvas = document.getElementById('cam-rectified-canvas');
+        if (!rectCanvas) return;
+
+        const scaleX = rectCanvas.width / rectCanvas.clientWidth;
+        const scaleY = rectCanvas.height / rectCanvas.clientHeight;
+        const dx = (e.clientX - cropDragStartX) * scaleX;
+        const dy = (e.clientY - cropDragStartY) * scaleY;
+
+        if (isDraggingCrop) {
+            cropBox.x = Math.max(0, Math.min(rectCanvas.width - cropBox.w, cropBoxStart.x + dx));
+            cropBox.y = Math.max(0, Math.min(rectCanvas.height - cropBox.h, cropBoxStart.y + dy));
+        } else if (isResizingCrop) {
+            if (activeCropHandle === 'br') {
+                cropBox.w = Math.max(50, Math.min(rectCanvas.width - cropBox.x, cropBoxStart.w + dx));
+                cropBox.h = Math.max(50, Math.min(rectCanvas.height - cropBox.y, cropBoxStart.h + dy));
+            } else if (activeCropHandle === 'tl') {
+                const newX = Math.max(0, Math.min(cropBoxStart.x + cropBoxStart.w - 50, cropBoxStart.x + dx));
+                const newY = Math.max(0, Math.min(cropBoxStart.y + cropBoxStart.h - 50, cropBoxStart.y + dy));
+                cropBox.w += cropBox.x - newX;
+                cropBox.h += cropBox.y - newY;
+                cropBox.x = newX;
+                cropBox.y = newY;
+            }
+        }
+        updateCropBoxDOM();
+    });
+
+    window.addEventListener('mouseup', () => {
+        isDraggingCrop = false;
+        isResizingCrop = false;
+    });
+}
+
+function applyCrop() {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!rectCanvas || !cropBox) return;
+
+    const croppedCanvas = document.createElement('canvas');
+    croppedCanvas.width = cropBox.w;
+    croppedCanvas.height = cropBox.h;
+    const cCtx = croppedCanvas.getContext('2d');
+    cCtx.drawImage(rectCanvas, cropBox.x, cropBox.y, cropBox.w, cropBox.h, 0, 0, cropBox.w, cropBox.h);
+
+    if (markupCanvas) {
+        cCtx.drawImage(markupCanvas, cropBox.x, cropBox.y, cropBox.w, cropBox.h, 0, 0, cropBox.w, cropBox.h);
+    }
+
+    rectCanvas.width = cropBox.w;
+    rectCanvas.height = cropBox.h;
+    const rCtx = rectCanvas.getContext('2d');
+    rCtx.drawImage(croppedCanvas, 0, 0);
+
+    initMarkupCanvas(cropBox.w, cropBox.h);
+    toggleCropMode();
+    initCropBox(cropBox.w, cropBox.h);
+    showNotification(`CROPPED: ${(cropBox.w / RECTIFIED_PPI).toFixed(2)}" × ${(cropBox.h / RECTIFIED_PPI).toFixed(2)}"`);
+}
+
+function returnToLiveCam() {
+    document.getElementById('cam-feed-container').style.display = 'flex';
+    document.getElementById('cam-markup-container').style.display = 'none';
+    document.getElementById('cam-live-controls').style.display = 'flex';
+    document.getElementById('cam-markup-controls').style.display = 'none';
+    resizeCalibrationCanvas();
+    showNotification("RETURNED TO LIVE OVERHEAD FEED");
+}
+
+// Vision Handoff to Antigravity
+async function copyVisionHandoff() {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!rectCanvas) return;
+
+    showNotification("PACKAGING ORTHOPHOTO & PROMPT...");
+
+    // 1. Composite rectified image + markup layer
+    const compositeCanvas = document.createElement('canvas');
+    compositeCanvas.width = rectCanvas.width;
+    compositeCanvas.height = rectCanvas.height;
+    const compCtx = compositeCanvas.getContext('2d');
+    compCtx.drawImage(rectCanvas, 0, 0);
+    if (markupCanvas) {
+        compCtx.drawImage(markupCanvas, 0, 0);
+    }
+
+    const dataUrl = compositeCanvas.toDataURL('image/png');
+    const inW = (compositeCanvas.width / RECTIFIED_PPI).toFixed(2);
+    const inH = (compositeCanvas.height / RECTIFIED_PPI).toFixed(2);
+
+    // 2. Send to backend server storage
+    try {
+        await fetch(`${API_BASE}/vision/capture`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                image: dataUrl,
+                scale_ppi: RECTIFIED_PPI
+            })
+        });
+    } catch(e) {
+        console.warn("[VISION] Backend capture upload failed:", e);
+    }
+
+    const promptText = `Attached is the calibrated 1-inch grid orthophoto from my overhead desk camera (Scale: ${RECTIFIED_PPI} pixels = 1.0 inch, Crop area: ${inW}" × ${inH}").
+Please:
+1. Identify the physical object and its purpose.
+2. Extract all outer perimeter dimensions and internal holes/slots using the 1-inch grid scale.
+3. Generate a Python script for Autodesk Fusion 360 that creates User Parameters (length, width, hole_dia, etc.) and draws a fully dimensioned, constrained parametric sketch on the XY plane.`;
+
+    // 3. Dual-Format Clipboard Item (Image + Text in one write call)
+    try {
+        compositeCanvas.toBlob(async (blob) => {
+            if (blob && navigator.clipboard && navigator.clipboard.write) {
+                try {
+                    const item = new ClipboardItem({
+                        'image/png': blob,
+                        'text/plain': new Blob([promptText], { type: 'text/plain' })
+                    });
+                    await navigator.clipboard.write([item]);
+                    console.log("[VISION] Dual-format ClipboardItem (Image + Text) written successfully!");
+                    showNotification("COPIED IMAGE & PROMPT TO CLIPBOARD!");
+                } catch(err) {
+                    console.warn("[VISION] Dual clipboard write fallback:", err);
+                    try {
+                        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                        showNotification("COPIED IMAGE TO CLIPBOARD!");
+                    } catch(e2) {
+                        await navigator.clipboard.writeText(promptText);
+                        showNotification("COPIED PROMPT TEXT TO CLIPBOARD");
+                    }
+                }
+            }
+        }, 'image/png');
+    } catch(e) {}
+
+    // 5. Audio click and notification
+    try {
+        const audio = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+        osc.connect(gain);
+        gain.connect(audio.destination);
+        osc.frequency.setValueAtTime(1050, audio.currentTime);
+        gain.gain.setValueAtTime(0.12, audio.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.12);
+        osc.start();
+        osc.stop(audio.currentTime + 0.12);
+    } catch(e) {}
+
+    showNotification("ORTHOPHOTO & PROMPT READY! PASTE (CTRL+V) INTO ANTIGRAVITY");
+}
+
+function copyVisionImageOnly() {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!rectCanvas) return;
+    const compositeCanvas = document.createElement('canvas');
+    compositeCanvas.width = rectCanvas.width;
+    compositeCanvas.height = rectCanvas.height;
+    const compCtx = compositeCanvas.getContext('2d');
+    compCtx.drawImage(rectCanvas, 0, 0);
+    if (markupCanvas) compCtx.drawImage(markupCanvas, 0, 0);
+
+    compositeCanvas.toBlob(async (blob) => {
+        try {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            showNotification("IMAGE COPIED TO CLIPBOARD (CTRL+V TO PASTE)");
+        } catch(e) {
+            showNotification("CLIPBOARD WRITE FAILED");
+        }
+    }, 'image/png');
+}
+
+function copyVisionPromptOnly() {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    const inW = rectCanvas ? (rectCanvas.width / RECTIFIED_PPI).toFixed(2) : "8.00";
+    const inH = rectCanvas ? (rectCanvas.height / RECTIFIED_PPI).toFixed(2) : "8.00";
+    const promptText = `Attached is the calibrated 1-inch grid orthophoto from my overhead desk camera (Scale: ${RECTIFIED_PPI} pixels = 1.0 inch, Crop area: ${inW}" × ${inH}").
+Please:
+1. Identify the physical object and its purpose.
+2. Extract all outer perimeter dimensions and internal holes/slots using the 1-inch grid scale.
+3. Generate a Python script for Autodesk Fusion 360 that creates User Parameters (length, width, hole_dia, etc.) and draws a fully dimensioned, constrained parametric sketch on the XY plane.`;
+    navigator.clipboard.writeText(promptText).then(() => {
+        showNotification("PROMPT TEXT COPIED TO CLIPBOARD");
+    });
+}
+
+function downloadVisionImage() {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!rectCanvas) return;
+    const compositeCanvas = document.createElement('canvas');
+    compositeCanvas.width = rectCanvas.width;
+    compositeCanvas.height = rectCanvas.height;
+    const compCtx = compositeCanvas.getContext('2d');
+    compCtx.drawImage(rectCanvas, 0, 0);
+    if (markupCanvas) compCtx.drawImage(markupCanvas, 0, 0);
+
+    const link = document.createElement('a');
+    link.download = `desk_vision_${Date.now()}.png`;
+    link.href = compositeCanvas.toDataURL('image/png');
+    link.click();
+    showNotification("IMAGE DOWNLOADED SUCCESSFULLY");
+}

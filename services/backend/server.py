@@ -1,0 +1,758 @@
+# -*- coding: utf-8 -*-
+"""
+Bud-E Cybernetic Workshop Assistant - Local Backend Server
+Provides REST API for the Bud-E Touch Deck, integrates Fusion 360 bridge, and tracks Windows clipboard.
+Runs on 127.0.0.1:8080.
+"""
+
+import sys
+import os
+import re
+import json
+import time
+import socket
+import threading
+import subprocess
+import ctypes
+from ctypes import wintypes
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+import urllib.parse
+
+def get_primary_local_ip() -> str:
+    """Returns the primary non-loopback local network IP (e.g. 192.168.x.x) for LAN clients."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.1)
+        s.connect(('8.8.8.8', 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:
+            return '127.0.0.1'
+
+def get_latest_transcript_path():
+    """Dynamically locates the active or latest Antigravity conversation transcript."""
+    userprofile = os.environ.get('USERPROFILE', '')
+    brain_dir = os.path.join(userprofile, '.gemini', 'antigravity', 'brain')
+    if not os.path.isdir(brain_dir):
+        return None
+    candidates = []
+    try:
+        for entry in os.listdir(brain_dir):
+            candidate = os.path.join(brain_dir, entry, '.system_generated', 'logs', 'transcript.jsonl')
+            if os.path.isfile(candidate):
+                candidates.append((os.path.getmtime(candidate), candidate))
+    except Exception:
+        pass
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        return candidates[0][1]
+    return None
+
+# Ensure services/fusion_bridge is importable
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, '..', '..'))
+FUSION_BRIDGE_DIR = os.path.join(PROJECT_ROOT, 'services', 'fusion_bridge')
+FRONTEND_DIR = os.path.join(PROJECT_ROOT, 'frontend')
+
+sys.path.insert(0, FUSION_BRIDGE_DIR)
+from client import BudEFusionClient
+from agent import BudEAgent, load_config
+
+# --- Windows Clipboard Setup ---
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+CF_UNICODETEXT = 13
+
+user32.OpenClipboard.argtypes = [wintypes.HWND]
+user32.OpenClipboard.restype = wintypes.BOOL
+user32.CloseClipboard.argtypes = []
+user32.CloseClipboard.restype = wintypes.BOOL
+user32.EmptyClipboard.argtypes = []
+user32.EmptyClipboard.restype = wintypes.BOOL
+user32.GetClipboardData.argtypes = [wintypes.UINT]
+user32.GetClipboardData.restype = wintypes.HANDLE
+user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+user32.SetClipboardData.restype = wintypes.HANDLE
+
+kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalLock.restype = wintypes.LPVOID
+kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalUnlock.restype = wintypes.BOOL
+kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+
+GMEM_MOVEABLE = 0x0002
+
+clipboard_history = []
+clipboard_lock = threading.Lock()
+last_clipboard_text = None
+
+# --- Global State ---
+_init_cfg = load_config()
+fusion_client = BudEFusionClient(
+    host=_init_cfg.get('fusion_host', os.environ.get('BUDE_FUSION_HOST', '127.0.0.1')),
+    port=int(_init_cfg.get('fusion_port', os.environ.get('BUDE_FUSION_PORT', '49152')))
+)
+agent_instance = BudEAgent(fusion_client)
+current_mode = "push_to_talk"  # 'active_listen' | 'push_to_talk' | 'mute_all'
+
+# Demo fallback parameters if Fusion is offline
+demo_parameters = [
+    {"name": "box_length", "expression": "120.0 mm", "value": 12.0, "unit": "mm", "comment": "Overall length"},
+    {"name": "box_width", "expression": "75.0 mm", "value": 7.5, "unit": "mm", "comment": "Overall width"},
+    {"name": "box_height", "expression": "40.0 mm", "value": 4.0, "unit": "mm", "comment": "Height"},
+    {"name": "wall_thickness", "expression": "3.0 mm", "value": 0.3, "unit": "mm", "comment": "Perimeter thickness"},
+    {"name": "corner_fillet", "expression": "5.0 mm", "value": 0.5, "unit": "mm", "comment": "Outer corner radius"},
+    {"name": "hole_dia", "expression": "3.2 mm", "value": 0.32, "unit": "mm", "comment": "M3 clearance hole"},
+    {"name": "laser_kerf", "expression": "0.12 mm", "value": 0.012, "unit": "mm", "comment": "xTool P2S kerf offset"}
+]
+
+
+def get_native_clipboard():
+    """Read UTF-16 text from Windows clipboard."""
+    try:
+        if not user32.OpenClipboard(None):
+            return None
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        text = ctypes.c_wchar_p(ptr).value
+        kernel32.GlobalUnlock(handle)
+        return text or ""
+    except Exception:
+        return None
+    finally:
+        user32.CloseClipboard()
+
+
+def set_native_clipboard(text: str):
+    """Write text to Windows clipboard."""
+    try:
+        if not user32.OpenClipboard(None):
+            return False
+        user32.EmptyClipboard()
+        encoded = text.encode('utf-16-le') + b'\x00\x00'
+        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+        ptr = kernel32.GlobalLock(h_mem)
+        ctypes.memmove(ptr, encoded, len(encoded))
+        kernel32.GlobalUnlock(h_mem)
+        user32.SetClipboardData(CF_UNICODETEXT, h_mem)
+        return True
+    except Exception:
+        return False
+    finally:
+        user32.CloseClipboard()
+
+
+def simulate_paste():
+    """Simulate Ctrl + V keypress to paste into the active foreground window."""
+    VK_CONTROL = 0x11
+    VK_V = 0x56
+    KEYEVENTF_KEYUP = 0x0002
+
+    time.sleep(0.1)
+    user32.keybd_event(VK_CONTROL, 0, 0, 0)
+    user32.keybd_event(VK_V, 0, 0, 0)
+    time.sleep(0.05)
+    user32.keybd_event(VK_V, 0, KEYEVENTF_KEYUP, 0)
+    user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+
+
+def dispatch_spotify_command(action: str) -> dict:
+    """Dispatches media control to Spotify via Windows System Media Transport Controls (SMTC)."""
+    ps_script = os.path.join(CURRENT_DIR, 'spotify_media.ps1')
+    try:
+        proc = subprocess.run(
+            ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps_script, '-Action', action],
+            capture_output=True,
+            text=True,
+            timeout=3.5
+        )
+        if proc.stdout.strip():
+            data = json.loads(proc.stdout.strip())
+            print(f"[SPOTIFY] Action '{action}' -> {data.get('title')} ({data.get('playback_status')})", flush=True)
+            return data
+    except Exception as e:
+        print(f"[SPOTIFY] Error dispatching action '{action}': {e}", flush=True)
+    return {'status': 'error', 'action': action}
+
+
+def send_media_key(action: str) -> bool:
+    """Dispatches native Windows virtual key events, WM_APPCOMMAND, and WScript.Shell across all Win32 layers."""
+    KEYEVENTF_EXTENDEDKEY = 0x0001
+    KEYEVENTF_KEYUP = 0x0002
+    WM_APPCOMMAND = 0x0319
+
+    VK_MAP = {
+        "play_pause": 0xB3,
+        "next": 0xB0,
+        "prev": 0xB1,
+        "stop": 0xB2,
+        "mute": 0xAD,
+        "vol_down": 0xAE,
+        "vol_up": 0xAF,
+    }
+
+    APP_CMD_MAP = {
+        "play_pause": 14,
+        "next": 11,
+        "prev": 12,
+        "stop": 13,
+        "mute": 8,
+        "vol_down": 9,
+        "vol_up": 10,
+    }
+
+    WSH_MAP = {
+        "mute": 173,
+        "vol_down": 174,
+        "vol_up": 175,
+        "next": 176,
+        "prev": 177,
+        "stop": 178,
+        "play_pause": 179,
+    }
+
+    print(f"[MEDIA] Dispatching '{action}' across Win32 layers...", flush=True)
+
+    # Layer 1: Win32 keybd_event with bScan=0 (EXTENDEDKEY)
+    vk = VK_MAP.get(action)
+    if vk:
+        user32.keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, 0)
+        time.sleep(0.02)
+        user32.keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0)
+
+    # Layer 2: WM_APPCOMMAND to active foreground or desktop window
+    app_cmd = APP_CMD_MAP.get(action)
+    if app_cmd:
+        hwnd = user32.GetForegroundWindow() or user32.GetDesktopWindow()
+        user32.DefWindowProcW(hwnd, WM_APPCOMMAND, hwnd, app_cmd << 16)
+
+    # Layer 3: WScript.Shell SendKeys via PowerShell
+    wsh_char = WSH_MAP.get(action)
+    if wsh_char:
+        try:
+            cmd = f"(New-Object -ComObject WScript.Shell).SendKeys([char]{wsh_char})"
+            subprocess.run(['powershell', '-NoProfile', '-Command', cmd], timeout=1.5, capture_output=True)
+        except Exception as e:
+            print(f"[MEDIA] WSH fallback error: {e}", flush=True)
+
+    print(f"[MEDIA] '{action}' successfully dispatched.", flush=True)
+    return True
+
+
+def dispatch_macro_key(macro: str) -> bool:
+    """Dispatches keyboard macros to active Windows app via Win32 keybd_event & WScript.Shell."""
+    VK_LWIN = 0x5B
+    VK_CONTROL = 0x11
+    VK_SHIFT = 0x10
+    VK_TAB = 0x09
+    VK_LEFT = 0x25
+    VK_RIGHT = 0x27
+    KEYEVENTF_KEYUP = 0x0002
+
+    try:
+        if macro == 'snip':
+            user32.keybd_event(VK_LWIN, 0, 0, 0)
+            user32.keybd_event(VK_SHIFT, 0, 0, 0)
+            user32.keybd_event(ord('S'), 0, 0, 0)
+            time.sleep(0.05)
+            user32.keybd_event(ord('S'), 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+        elif macro == 'task_view':
+            user32.keybd_event(VK_LWIN, 0, 0, 0)
+            user32.keybd_event(VK_TAB, 0, 0, 0)
+            time.sleep(0.05)
+            user32.keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+        elif macro == 'show_desktop':
+            user32.keybd_event(VK_LWIN, 0, 0, 0)
+            user32.keybd_event(ord('D'), 0, 0, 0)
+            time.sleep(0.05)
+            user32.keybd_event(ord('D'), 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+        elif macro == 'desktop_left':
+            user32.keybd_event(VK_CONTROL, 0, 0, 0)
+            user32.keybd_event(VK_LWIN, 0, 0, 0)
+            user32.keybd_event(VK_LEFT, 0, 0, 0)
+            time.sleep(0.05)
+            user32.keybd_event(VK_LEFT, 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+        elif macro == 'desktop_right':
+            user32.keybd_event(VK_CONTROL, 0, 0, 0)
+            user32.keybd_event(VK_LWIN, 0, 0, 0)
+            user32.keybd_event(VK_RIGHT, 0, 0, 0)
+            time.sleep(0.05)
+            user32.keybd_event(VK_RIGHT, 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+            user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+        else:
+            cmd = f"(New-Object -ComObject WScript.Shell).SendKeys('{macro}')"
+            subprocess.run(['powershell', '-NoProfile', '-Command', cmd], timeout=1.5, capture_output=True)
+        return True
+    except Exception as e:
+        print(f"[MACRO] Error dispatching '{macro}': {e}", flush=True)
+        return False
+
+
+def clipboard_monitor_loop():
+    """Background thread polling clipboard for history."""
+    global last_clipboard_text
+    while True:
+        try:
+            current = get_native_clipboard()
+            if current and current.strip() and current != last_clipboard_text:
+                last_clipboard_text = current
+                with clipboard_lock:
+                    clean = current.strip()
+                    if clean in clipboard_history:
+                        clipboard_history.remove(clean)
+                    clipboard_history.insert(0, clean)
+                    if len(clipboard_history) > 30:
+                        clipboard_history.pop()
+        except Exception:
+            pass
+        time.sleep(0.5)
+
+
+class BudEHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=FRONTEND_DIR, **kwargs)
+
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+        self.send_header('Pragma', 'no-cache')
+        self.send_header('Expires', '0')
+        super().end_headers()
+
+    def _send_json(self, data, status=200):
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode('utf-8'))
+
+    def do_OPTIONS(self):
+        self.send_response(200)
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.end_headers()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == '/api/status':
+            fusion_ping = fusion_client.ping()
+            is_live = fusion_ping.get('status') == 'ok'
+            local_ip = get_primary_local_ip()
+            self._send_json({
+                'status': 'ok',
+                'name': 'Bud-E Cybernetic Assistant',
+                'mode': current_mode,
+                'fusion_connected': is_live,
+                'fusion_info': fusion_ping if is_live else {'message': 'Standby (Launch BudEFusionBridge in Fusion 360)'},
+                'network': {
+                    'hostname': socket.gethostname(),
+                    'local_ip': local_ip,
+                    'port': 8080,
+                    'lan_url': f"http://{local_ip}:8080",
+                    'local_url': "http://127.0.0.1:8080",
+                    'fusion_host': fusion_client.host,
+                    'fusion_port': fusion_client.port
+                },
+                'timestamp': time.time()
+            })
+
+        elif path == '/api/fusion/parameters':
+            res = fusion_client.get_parameters()
+            if res.get('status') == 'ok':
+                self._send_json({
+                    'status': 'ok',
+                    'is_live': True,
+                    'parameters': res.get('parameters', [])
+                })
+            else:
+                self._send_json({
+                    'status': 'ok',
+                    'is_live': False,
+                    'notice': 'Fusion 360 in Standby (Showing Local Parameters)',
+                    'parameters': demo_parameters
+                })
+
+        elif path == '/api/config':
+            from agent import load_config
+            cfg = load_config()
+            # Mask API key for security
+            masked_key = (cfg.get("gemini_api_key", "")[:6] + "..." + cfg.get("gemini_api_key", "")[-4:]) if len(cfg.get("gemini_api_key", "")) > 10 else ""
+            self._send_json({
+                'status': 'ok',
+                'has_key': bool(cfg.get("gemini_api_key")),
+                'masked_key': masked_key,
+                'model': cfg.get("model", "gemini-2.5-flash"),
+                'location': cfg.get("location", "West Hills, CA"),
+                'fusion_host': fusion_client.host,
+                'fusion_port': fusion_client.port
+            })
+
+        elif path == '/api/clipboard':
+            with clipboard_lock:
+                items = list(clipboard_history)
+            self._send_json({'status': 'ok', 'history': items})
+
+        elif path == '/api/fusion/viewport/image':
+            res = fusion_client.capture_viewport()
+            img_path = res.get('image_path', '')
+            if img_path and os.path.exists(img_path):
+                with open(img_path, 'rb') as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Access-Control-Allow-Origin', '*')
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self._send_json({'status': 'error', 'error': 'No image captured'}, status=404)
+
+        elif path == '/api/antigravity/transcript':
+            transcript_path = get_latest_transcript_path()
+            turns = []
+            current_agent = None
+
+            def finalize_agent():
+                nonlocal current_agent
+                if current_agent:
+                    if current_agent.get("text") or current_agent.get("tools") or current_agent.get("thought"):
+                        turns.append(current_agent)
+                    current_agent = None
+
+            if transcript_path and os.path.exists(transcript_path):
+                try:
+                    with open(transcript_path, 'r', encoding='utf-8') as f:
+                        for line in f:
+                            if not line.strip(): continue
+                            try:
+                                item = json.loads(line)
+                            except:
+                                continue
+
+                            t_type = item.get("type")
+                            if t_type == "USER_INPUT":
+                                finalize_agent()
+                                raw_text = item.get("content", "")
+                                cleaned = re.sub(r'<USER_REQUEST>\s*', '', raw_text)
+                                cleaned = re.sub(r'</USER_REQUEST>.*', '', cleaned, flags=re.DOTALL).strip()
+                                if "<CONTEXT_SUMMARY>" in cleaned:
+                                    m = re.findall(r'\d+\.\s+(.*?)(?=\n\d+\.|\n#|\Z)', cleaned, re.DOTALL)
+                                    cleaned = m[-1].strip() if m else "Session Initialized / Resumed"
+
+                                turns.append({
+                                    "role": "user",
+                                    "text": cleaned,
+                                    "time": item.get("created_at", "")
+                                })
+                            elif t_type == "PLANNER_RESPONSE":
+                                if not current_agent:
+                                    current_agent = {
+                                        "role": "bude",
+                                        "thought": "",
+                                        "tools": [],
+                                        "text": "",
+                                        "time": item.get("created_at", "")
+                                    }
+                                th = item.get("thinking", "")
+                                if th:
+                                    current_agent["thought"] = th
+                                for tc in item.get("tool_calls", []):
+                                    name = tc.get("name")
+                                    if name and name not in current_agent["tools"]:
+                                        current_agent["tools"].append(name)
+                                cnt = item.get("content", "")
+                                if cnt:
+                                    current_agent["text"] = cnt
+                    finalize_agent()
+                except Exception as e:
+                    print(f"[TRANSCRIPT] Error parsing: {e}", flush=True)
+
+            self._send_json({'status': 'ok', 'messages': turns[-20:]})
+
+        elif path == '/api/media/info':
+            info = dispatch_spotify_command('info')
+            self._send_json(info)
+
+        elif path == '/api/vision/latest':
+            latest_path = os.path.join(PROJECT_ROOT, 'scratch', 'captures', 'desk_vision_latest.png')
+            if os.path.exists(latest_path):
+                with open(latest_path, 'rb') as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Access-Control-Allow-Origin', '*')
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self._send_json({'status': 'error', 'error': 'No vision capture available'}, status=404)
+
+        else:
+            # Fall back to serving static frontend files
+            super().do_GET()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length).decode('utf-8') if content_length > 0 else '{}'
+        try:
+            req_data = json.loads(body)
+        except:
+            req_data = {}
+
+        if path == '/api/fusion/parameters':
+            name = req_data.get('name')
+            expr = req_data.get('expression')
+            unit = req_data.get('unit', 'mm')
+
+            # Try live Fusion update first
+            res = fusion_client.set_parameter(name, expr, unit)
+            if res.get('status') == 'ok':
+                self._send_json({'status': 'ok', 'is_live': True, 'result': res})
+            else:
+                # Update demo fallback
+                for p in demo_parameters:
+                    if p['name'] == name:
+                        p['expression'] = f"{expr} {unit}"
+                        try:
+                            p['value'] = float(expr) / 10.0
+                        except:
+                            pass
+                        break
+                else:
+                    demo_parameters.append({
+                        'name': name,
+                        'expression': f"{expr} {unit}",
+                        'value': 1.0,
+                        'unit': unit,
+                        'comment': 'Custom added'
+                    })
+                self._send_json({'status': 'ok', 'is_live': False, 'updated': name, 'expression': expr})
+
+        elif path == '/api/status/mode':
+            global current_mode
+            new_mode = req_data.get('mode')
+            if new_mode in ['active_listen', 'push_to_talk', 'mute_all']:
+                current_mode = new_mode
+            self._send_json({'status': 'ok', 'mode': current_mode})
+
+        elif path == '/api/clipboard/paste':
+            text = req_data.get('text', '')
+            auto_paste = req_data.get('simulate_paste', True)
+            if text:
+                set_native_clipboard(text)
+                if auto_paste:
+                    threading.Thread(target=simulate_paste, daemon=True).start()
+                self._send_json({'status': 'ok', 'pasted': text})
+            else:
+                self._send_json({'status': 'error', 'error': 'No text provided'})
+
+        elif path == '/api/fabrication/bambu':
+            temp_dir = os.environ.get('TEMP', 'C:\\Temp')
+            out_file = os.path.join(temp_dir, f'bude_part_{int(time.time())}.3mf')
+            res = fusion_client.export_3mf(out_file)
+            self._send_json({
+                'status': 'ok',
+                'target': 'Bambu Lab 3D Printer',
+                'file': out_file,
+                'fusion_result': res
+            })
+
+        elif path == '/api/fabrication/xtool':
+            kerf = req_data.get('kerf', 0.12)
+            self._send_json({
+                'status': 'ok',
+                'target': 'xTool P2S Laser Cutter',
+                'kerf_compensation': f'{kerf} mm',
+                'layers': {
+                    'cut': '#FF0000 (Red vector)',
+                    'score': '#0000FF (Blue vector)',
+                    'engrave': '#000000 (Black raster)'
+                }
+            })
+
+        elif path == '/api/fusion/viewport':
+            res = fusion_client.capture_viewport()
+            self._send_json({'status': 'ok', 'result': res})
+
+        elif path == '/api/fusion/camera':
+            preset = req_data.get('preset', 'IsoTopRight')
+            code = f"""
+view = app.activeViewport
+cam = view.camera
+cam.isSmoothTransition = False
+if '{preset}' == 'IsoTopRight':
+    cam.viewOrientation = adsk.core.ViewOrientations.IsoTopRightViewOrientation
+elif '{preset}' == 'Top':
+    cam.viewOrientation = adsk.core.ViewOrientations.TopViewOrientation
+elif '{preset}' == 'Front':
+    cam.viewOrientation = adsk.core.ViewOrientations.FrontViewOrientation
+cam.isFitView = True
+view.camera = cam
+view.fit()
+output = 'Camera reoriented to {preset}'
+"""
+            res = fusion_client.execute_code(code)
+            self._send_json({'status': 'ok', 'result': res})
+
+        elif path == '/api/config':
+            from agent import load_config, save_config
+            cfg = load_config()
+            new_key = req_data.get('gemini_api_key')
+            new_model = req_data.get('model')
+            new_loc = req_data.get('location')
+            new_fhost = req_data.get('fusion_host')
+            new_fport = req_data.get('fusion_port')
+
+            if new_key is not None and new_key != "":
+                cfg['gemini_api_key'] = new_key.strip()
+            if new_model:
+                cfg['model'] = new_model
+            if new_loc:
+                cfg['location'] = new_loc
+            if new_fhost:
+                cfg['fusion_host'] = new_fhost.strip()
+                fusion_client.host = new_fhost.strip()
+            if new_fport:
+                try:
+                    p = int(new_fport)
+                    cfg['fusion_port'] = p
+                    fusion_client.port = p
+                except:
+                    pass
+
+            save_config(cfg)
+            agent_instance.reload_config()
+            self._send_json({
+                'status': 'ok',
+                'saved': True,
+                'has_key': bool(cfg.get('gemini_api_key')),
+                'fusion_host': fusion_client.host,
+                'fusion_port': fusion_client.port
+            })
+
+        elif path == '/api/deck/dock':
+            ratio = req_data.get('ratio', 0.67) if req_data else 0.67
+            native_snap = bool(req_data.get('native_snap', False)) if req_data else False
+            script_path = os.path.join(os.path.dirname(__file__), '..', '..', 'scripts', 'dock_dual_windows.ps1')
+            script_path = os.path.abspath(script_path)
+            cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path, "-Ratio", str(ratio)]
+            if native_snap:
+                cmd.append("-NativeSnap")
+            print(f"[DECK] Executing dual deck dock script: {' '.join(cmd)}")
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                print(f"[DECK] Dock output: {proc.stdout}")
+                if proc.stderr:
+                    print(f"[DECK] Dock stderr: {proc.stderr}")
+                self._send_json({'status': 'ok', 'output': proc.stdout})
+            except Exception as e:
+                print(f"[DECK] Dock error: {e}")
+                self._send_json({'status': 'error', 'error': str(e)})
+
+        elif path == '/api/antigravity/launch-remote':
+            url = 'https://antigravity.google.com'
+            print(f"[ANTIGRAVITY] Launch remote URL requested: {url}")
+            try:
+                os.startfile(url)
+                self._send_json({'status': 'ok', 'launched': True, 'url': url})
+            except Exception as e:
+                print(f"[ANTIGRAVITY] Error launching remote: {e}")
+                self._send_json({'status': 'error', 'error': str(e)})
+
+        elif path == '/api/system/macro':
+            macro = req_data.get('macro', '')
+            print(f"[MACRO] Dispatching macro action: {macro}", flush=True)
+            res = dispatch_macro_key(macro)
+            self._send_json({'status': 'ok', 'macro': macro, 'result': res})
+
+        elif path == '/api/vision/capture':
+            img_b64 = req_data.get('image', '')
+            scale_ppi = req_data.get('scale_ppi', 100)
+            captures_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures')
+            os.makedirs(captures_dir, exist_ok=True)
+            timestamp = int(time.time())
+            filepath = os.path.join(captures_dir, f"desk_vision_{timestamp}.png")
+            latest_path = os.path.join(captures_dir, "desk_vision_latest.png")
+            if ',' in img_b64:
+                img_b64 = img_b64.split(',', 1)[1]
+            try:
+                import base64
+                img_data = base64.b64decode(img_b64)
+                with open(filepath, 'wb') as f:
+                    f.write(img_data)
+                with open(latest_path, 'wb') as f:
+                    f.write(img_data)
+                print(f"[VISION] Saved rectified desk orthophoto: {filepath} ({len(img_data)} bytes)", flush=True)
+                self._send_json({
+                    'status': 'ok',
+                    'saved': True,
+                    'file': filepath,
+                    'latest': latest_path,
+                    'scale_ppi': scale_ppi
+                })
+            except Exception as e:
+                print(f"[VISION] Error saving capture: {e}", flush=True)
+                self._send_json({'status': 'error', 'error': str(e)}, status=500)
+
+        elif path == '/api/media/control':
+            action = req_data.get('action', '')
+            res = dispatch_spotify_command(action)
+            # Also dispatch key event for volume controls
+            if action in ['vol_up', 'vol_down', 'mute']:
+                send_media_key(action)
+            self._send_json(res)
+
+        elif path == '/api/agent/command':
+            cmd_text = req_data.get('command', '')
+            image_b64 = req_data.get('image', '')
+            res = agent_instance.process_command(cmd_text, image_b64)
+            self._send_json(res)
+
+        else:
+            self._send_json({'status': 'error', 'error': f'Endpoint not found: {path}'}, status=404)
+
+
+def run_server():
+    os.makedirs(FRONTEND_DIR, exist_ok=True)
+
+    # Start clipboard listener thread
+    t = threading.Thread(target=clipboard_monitor_loop, daemon=True)
+    t.start()
+
+    server = ThreadingHTTPServer(('0.0.0.0', 8080), BudEHandler)
+    local_ip = get_primary_local_ip()
+    print("==================================================================")
+    print("  BUD-E CYBERNETIC WORKSHOP ASSISTANT - BACKEND SERVER [v1.4.0]")
+    print(f"  Local Deck URL:   http://127.0.0.1:8080")
+    print(f"  LAN Network URL:  http://{local_ip}:8080")
+    print(f"  Fusion Bridge:    {fusion_client.host}:{fusion_client.port}")
+    print("  Clipboard:        Active Native Hook (ctypes)")
+    print("==================================================================")
+    server.serve_forever()
+
+
+if __name__ == '__main__':
+    run_server()
