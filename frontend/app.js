@@ -2401,9 +2401,12 @@ let liveCamZoom = 1.0;          // 1.0x to 3.5x digital zoom
 let liveCamPanX = 0.5;          // Normalized center X (0..1)
 let liveCamPanY = 0.5;          // Normalized center Y (0..1)
 let isDeskCamMirrored = false;  // Horizontal mirror toggle
+let deskCamRotation = 0;        // 0, 90, 180, 270 degrees
 
 try {
     isDeskCamMirrored = localStorage.getItem('bude_cam_mirrored') === 'true';
+    deskCamRotation = parseInt(localStorage.getItem('bude_cam_rotation') || '0', 10);
+    if (![0, 90, 180, 270].includes(deskCamRotation)) deskCamRotation = 0;
 } catch(e) {}
 
 function toggleCameraMirror() {
@@ -2414,6 +2417,20 @@ function toggleCameraMirror() {
     const btn = document.getElementById('btn-mirror-cam');
     if (btn) btn.classList.toggle('active', isDeskCamMirrored);
     showNotification(`CAMERA MIRROR: ${isDeskCamMirrored ? 'ON (HORIZONTALLY FLIPPED)' : 'OFF (NORMAL)'}`);
+}
+
+function rotateCameraFeed() {
+    deskCamRotation = (deskCamRotation + 90) % 360;
+    try {
+        localStorage.setItem('bude_cam_rotation', deskCamRotation.toString());
+    } catch(e) {}
+    updateRotateButtonLabel();
+    showNotification(`CAMERA ROTATED: ${deskCamRotation}°`);
+}
+
+function updateRotateButtonLabel() {
+    const btn = document.getElementById('btn-cam-rotate');
+    if (btn) btn.innerText = `🔄 CAM ${deskCamRotation}°`;
 }
 
 // Desk Cam Display Canvas & Live Stream State
@@ -2491,6 +2508,7 @@ async function initDeskCam() {
 
     const mirrorBtn = document.getElementById('btn-mirror-cam');
     if (mirrorBtn) mirrorBtn.classList.toggle('active', isDeskCamMirrored);
+    updateRotateButtonLabel();
 
     // Setup interactive overlay listeners once
     setupCalibrationInteraction();
@@ -2678,9 +2696,13 @@ function startLiveRenderLoop() {
             const vW = deskCamVideo.videoWidth;
             const vH = deskCamVideo.videoHeight;
 
-            if (deskCamDisplayCanvas.width !== vW || deskCamDisplayCanvas.height !== vH) {
-                deskCamDisplayCanvas.width = vW;
-                deskCamDisplayCanvas.height = vH;
+            const isSwapped = (deskCamRotation === 90 || deskCamRotation === 270);
+            const targetW = isSwapped ? vH : vW;
+            const targetH = isSwapped ? vW : vH;
+
+            if (deskCamDisplayCanvas.width !== targetW || deskCamDisplayCanvas.height !== targetH) {
+                deskCamDisplayCanvas.width = targetW;
+                deskCamDisplayCanvas.height = targetH;
                 resizeCalibrationCanvas();
             }
 
@@ -2692,15 +2714,14 @@ function startLiveRenderLoop() {
             const srcX = Math.max(0, Math.min(maxOffsetX, maxOffsetX * liveCamPanX));
             const srcY = Math.max(0, Math.min(maxOffsetY, maxOffsetY * liveCamPanY));
 
+            deskCamDisplayCtx.save();
+            deskCamDisplayCtx.translate(targetW / 2, targetH / 2);
+            deskCamDisplayCtx.rotate((deskCamRotation * Math.PI) / 180);
             if (isDeskCamMirrored) {
-                deskCamDisplayCtx.save();
-                deskCamDisplayCtx.translate(vW, 0);
                 deskCamDisplayCtx.scale(-1, 1);
-                deskCamDisplayCtx.drawImage(deskCamVideo, srcX, srcY, cropW, cropH, 0, 0, vW, vH);
-                deskCamDisplayCtx.restore();
-            } else {
-                deskCamDisplayCtx.drawImage(deskCamVideo, srcX, srcY, cropW, cropH, 0, 0, vW, vH);
             }
+            deskCamDisplayCtx.drawImage(deskCamVideo, srcX, srcY, cropW, cropH, -vW / 2, -vH / 2, vW, vH);
+            deskCamDisplayCtx.restore();
 
             // Periodically check for pure black frame (e.g. lens shutter closed or wrong cam)
             if (timestamp - lastBlackFrameCheckTime > 800) {
@@ -3579,10 +3600,39 @@ function setupMarkupInteraction() {
         };
     }
 
+    function handleStroke(p) {
+        markupCtx.save();
+        markupCtx.strokeStyle = currentMarkupColor;
+        markupCtx.lineCap = 'round';
+        markupCtx.lineJoin = 'round';
+
+        if (markupTool === 'highlight') {
+            markupCtx.globalAlpha = 0.35;
+            markupCtx.lineWidth = 22;
+        } else {
+            markupCtx.globalAlpha = 1.0;
+            markupCtx.lineWidth = 4;
+        }
+
+        markupCtx.beginPath();
+        markupCtx.moveTo(lastMarkupX, lastMarkupY);
+        markupCtx.lineTo(p.x, p.y);
+        markupCtx.stroke();
+        markupCtx.restore();
+    }
+
     canvas.addEventListener('mousedown', (e) => {
         if (isCropMode) return;
-        isDrawingMarkup = true;
         const p = getCoords(e);
+        if (markupTool === 'callout') {
+            const note = prompt("Enter feature label or note for this location:", "CLIP NOTCH");
+            if (note) {
+                drawCalloutBadge(markupCtx, p.x, p.y, note);
+                showNotification(`CALLOUT ADDED: "${note}"`);
+            }
+            return;
+        }
+        isDrawingMarkup = true;
         lastMarkupX = p.x;
         lastMarkupY = p.y;
     });
@@ -3590,16 +3640,7 @@ function setupMarkupInteraction() {
     window.addEventListener('mousemove', (e) => {
         if (!isDrawingMarkup || isCropMode) return;
         const p = getCoords(e);
-        markupCtx.save();
-        markupCtx.strokeStyle = currentMarkupColor;
-        markupCtx.lineWidth = 4;
-        markupCtx.lineCap = 'round';
-        markupCtx.lineJoin = 'round';
-        markupCtx.beginPath();
-        markupCtx.moveTo(lastMarkupX, lastMarkupY);
-        markupCtx.lineTo(p.x, p.y);
-        markupCtx.stroke();
-        markupCtx.restore();
+        handleStroke(p);
         lastMarkupX = p.x;
         lastMarkupY = p.y;
     });
@@ -3608,8 +3649,16 @@ function setupMarkupInteraction() {
 
     canvas.addEventListener('touchstart', (e) => {
         if (isCropMode) return;
-        isDrawingMarkup = true;
         const p = getCoords(e);
+        if (markupTool === 'callout') {
+            const note = prompt("Enter feature label or note for this location:", "CLIP NOTCH");
+            if (note) {
+                drawCalloutBadge(markupCtx, p.x, p.y, note);
+                showNotification(`CALLOUT ADDED: "${note}"`);
+            }
+            return;
+        }
+        isDrawingMarkup = true;
         lastMarkupX = p.x;
         lastMarkupY = p.y;
     }, { passive: false });
@@ -3617,16 +3666,7 @@ function setupMarkupInteraction() {
     window.addEventListener('touchmove', (e) => {
         if (!isDrawingMarkup || isCropMode) return;
         const p = getCoords(e);
-        markupCtx.save();
-        markupCtx.strokeStyle = currentMarkupColor;
-        markupCtx.lineWidth = 4;
-        markupCtx.lineCap = 'round';
-        markupCtx.lineJoin = 'round';
-        markupCtx.beginPath();
-        markupCtx.moveTo(lastMarkupX, lastMarkupY);
-        markupCtx.lineTo(p.x, p.y);
-        markupCtx.stroke();
-        markupCtx.restore();
+        handleStroke(p);
         lastMarkupX = p.x;
         lastMarkupY = p.y;
     }, { passive: false });
@@ -3636,12 +3676,12 @@ function setupMarkupInteraction() {
 
 function setMarkupTool(tool) {
     markupTool = tool;
-    if (isCropMode) toggleCropMode();
+    if (isCropMode && tool !== 'crop') toggleCropMode();
     document.querySelectorAll('#cam-markup-controls .cyber-mini-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById('btn-tool-pen')?.classList.add('active');
-    if (markupCanvas) {
-        markupCanvas.classList.toggle('drawing-active', tool === 'pen');
-    }
+    if (tool === 'pen') document.getElementById('btn-tool-pen')?.classList.add('active');
+    else if (tool === 'highlight') document.getElementById('btn-tool-highlight')?.classList.add('active');
+    else if (tool === 'callout') document.getElementById('btn-tool-callout')?.classList.add('active');
+    showNotification(`TOOL: ${tool.toUpperCase()}`);
 }
 
 function setMarkupColor(color) {
@@ -3656,8 +3696,22 @@ function setMarkupColor(color) {
 function clearMarkup() {
     if (markupCtx && markupCanvas) {
         markupCtx.clearRect(0, 0, markupCanvas.width, markupCanvas.height);
-        showNotification("MARKUP CLEARED");
     }
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (originalUncroppedCanvas && rectCanvas && (rectCanvas.width !== originalUncroppedCanvas.width || rectCanvas.height !== originalUncroppedCanvas.height)) {
+        rectCanvas.width = originalUncroppedCanvas.width;
+        rectCanvas.height = originalUncroppedCanvas.height;
+        const rCtx = rectCanvas.getContext('2d');
+        rCtx.drawImage(originalUncroppedCanvas, 0, 0);
+        initMarkupCanvas(rectCanvas.width, rectCanvas.height);
+        initCropBox(rectCanvas.width, rectCanvas.height);
+        initSketchCanvas(rectCanvas.width, rectCanvas.height);
+        extractLineArtSketchFromCanvas(rectCanvas);
+        showNotification("MARKUP CLEARED // FULL 1:1 PAPER VIEW RESTORED");
+        return;
+    }
+    renderSketchOverlay();
+    showNotification("MARKUP CLEARED");
 }
 
 // Crop Box Tool
@@ -3763,6 +3817,13 @@ function applyCrop() {
     const rectCanvas = document.getElementById('cam-rectified-canvas');
     if (!rectCanvas || !cropBox) return;
 
+    if (!originalUncroppedCanvas) {
+        originalUncroppedCanvas = document.createElement('canvas');
+        originalUncroppedCanvas.width = rectCanvas.width;
+        originalUncroppedCanvas.height = rectCanvas.height;
+        originalUncroppedCanvas.getContext('2d').drawImage(rectCanvas, 0, 0);
+    }
+
     const croppedCanvas = document.createElement('canvas');
     croppedCanvas.width = cropBox.w;
     croppedCanvas.height = cropBox.h;
@@ -3784,7 +3845,7 @@ function applyCrop() {
     initSketchCanvas(cropBox.w, cropBox.h);
     saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
     extractLineArtSketchFromCanvas(rectCanvas);
-    showNotification(`CROPPED & RE-EXTRACTED: ${(cropBox.w / RECTIFIED_PPI).toFixed(2)}" × ${(cropBox.h / RECTIFIED_PPI).toFixed(2)}"`);
+    showNotification(`CROPPED & RE-EXTRACTED // TIP: Click 'CLEAR MARKUP' to undo crop`);
 }
 
 function returnToLiveCam() {
@@ -4491,8 +4552,12 @@ async function syncMultiViewSessionToBackend() {
 }
 
 function openBlueprintStage() {
-    activateWidgetStage('blueprint', 'BUILD');
-    initBlueprintStage();
+    if (currentSketchVector && currentSketchVector.parameters && currentSketchVector.parameters.case_length) {
+        convertSketchToBlueprint();
+    } else {
+        activateWidgetStage('blueprint', 'BUILD');
+        initBlueprintStage();
+    }
 }
 
 // ==========================================================================
@@ -4528,6 +4593,26 @@ let blueprintState = {
 };
 
 async function initBlueprintStage() {
+    // Automatically synchronize measured vision parameters if available
+    if (currentSketchVector && currentSketchVector.parameters && currentSketchVector.parameters.case_length) {
+        const p = currentSketchVector.parameters;
+        if (!blueprintState.parameters.case_length) blueprintState.parameters.case_length = {};
+        blueprintState.parameters.case_length.value = p.case_length;
+        blueprintState.parameters.case_length.override = p.case_length;
+
+        if (!blueprintState.parameters.case_width) blueprintState.parameters.case_width = {};
+        blueprintState.parameters.case_width.value = p.case_width;
+        blueprintState.parameters.case_width.override = p.case_width;
+
+        if (!blueprintState.parameters.corner_radius) blueprintState.parameters.corner_radius = {};
+        blueprintState.parameters.corner_radius.value = p.corner_radius;
+        blueprintState.parameters.corner_radius.override = p.corner_radius;
+
+        if (!blueprintState.parameters.case_thickness) blueprintState.parameters.case_thickness = {};
+        blueprintState.parameters.case_thickness.value = p.case_thickness;
+        blueprintState.parameters.case_thickness.override = p.case_thickness;
+    }
+
     renderBlueprintParamTable();
     renderBlueprintSVG();
     initBlueprint3D();
@@ -5125,18 +5210,17 @@ function extractLineArtSketchFromCanvas(canvas) {
     const ppi = RECTIFIED_PPI;
     const mmPerPx = 25.4 / ppi;
 
-    // Step 1: Adaptive Paper Background Sampling from 4 Corners
-    // The user places the object near the center, so the 4 corners of the rectified
-    // canvas are 100% guaranteed to be the bare paper background under current lighting.
+    // Step 1: Adaptive Paper Background Recalibration from Border Margin
+    // Samples the outer 5% border of the rectified paper to measure ambient paper white
     const ctx = canvas.getContext('2d');
-    const cornerW = Math.max(10, Math.round(W * 0.08));
-    const cornerH = Math.max(10, Math.round(H * 0.08));
+    const cornerW = Math.max(12, Math.round(W * 0.08));
+    const cornerH = Math.max(12, Math.round(H * 0.08));
 
     const samplePatches = [
-        ctx.getImageData(Math.round(W * 0.03), Math.round(H * 0.03), cornerW, cornerH).data,
-        ctx.getImageData(W - cornerW - Math.round(W * 0.03), Math.round(H * 0.03), cornerW, cornerH).data,
-        ctx.getImageData(Math.round(W * 0.03), H - cornerH - Math.round(H * 0.03), cornerW, cornerH).data,
-        ctx.getImageData(W - cornerW - Math.round(W * 0.03), H - cornerH - Math.round(H * 0.03), cornerW, cornerH).data
+        ctx.getImageData(Math.round(W * 0.02), Math.round(H * 0.02), cornerW, cornerH).data,
+        ctx.getImageData(W - cornerW - Math.round(W * 0.02), Math.round(H * 0.02), cornerW, cornerH).data,
+        ctx.getImageData(Math.round(W * 0.02), H - cornerH - Math.round(H * 0.02), cornerW, cornerH).data,
+        ctx.getImageData(W - cornerW - Math.round(W * 0.02), H - cornerH - Math.round(H * 0.02), cornerW, cornerH).data
     ];
 
     let bgR = 0, bgG = 0, bgB = 0, bgCount = 0;
@@ -5149,9 +5233,15 @@ function extractLineArtSketchFromCanvas(canvas) {
         }
     });
 
-    bgR = bgCount > 0 ? bgR / bgCount : 205;
-    bgG = bgCount > 0 ? bgG / bgCount : 205;
-    bgB = bgCount > 0 ? bgB / bgCount : 205;
+    bgR = bgCount > 0 ? bgR / bgCount : 210;
+    bgG = bgCount > 0 ? bgG / bgCount : 210;
+    bgB = bgCount > 0 ? bgB / bgCount : 210;
+
+    const bgSum = Math.max(1, bgR + bgG + bgB);
+    const bgCr = bgR / bgSum;
+    const bgCg = bgG / bgSum;
+    const bgCb = bgB / bgSum;
+    const bgLum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
 
     // Step 2: Downsample rectified canvas for fast contour extraction
     const gridW = 240;
@@ -5176,16 +5266,37 @@ function extractLineArtSketchFromCanvas(canvas) {
             const g = gData[idx + 1];
             const b = gData[idx + 2];
 
+            const sumC = Math.max(1, r + g + b);
+            const cr = r / sumC;
+            const cg = g / sumC;
+            const cb = b / sumC;
+
+            // Chromaticity distance from paper (Invariant to shadows!)
+            const chromDist = Math.hypot(cr - bgCr, cg - bgCg, cb - bgCb);
+
             const dR = r - bgR;
             const dG = g - bgG;
             const dB = b - bgB;
-            const colorDist = Math.sqrt(dR * dR + dG * dG + dB * dB);
+            const colorDist = Math.hypot(dR, dG, dB);
 
             const maxC = Math.max(r, g, b);
             const minC = Math.min(r, g, b);
             const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
 
-            if (colorDist > sketchThreshold || (sat > 0.22 && colorDist > (sketchThreshold * 0.6))) {
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            const lumRatio = bgLum > 0 ? lum / bgLum : 1.0;
+
+            // Shadow Rejection:
+            // Cast shadows on white paper have low chromaticity shift (chromDist < 0.045),
+            // low saturation (sat < 0.14), and moderate brightness (lumRatio > 0.35).
+            const isCastShadow = (chromDist < 0.045 && sat < 0.14 && lumRatio > 0.35);
+
+            // True physical object criteria:
+            const isColored = (chromDist > 0.045 && colorDist > (sketchThreshold * 0.7));
+            const isSaturated = (sat > 0.18 && colorDist > (sketchThreshold * 0.6));
+            const isOpaqueDark = (lumRatio < 0.35 && colorDist > sketchThreshold);
+
+            if (!isCastShadow && (isColored || isSaturated || isOpaqueDark)) {
                 rawMask[gy * gridW + gx] = 1;
             }
         }
@@ -5557,6 +5668,67 @@ function refineSketchWithAnnotations() {
         }
     }
     renderSketchOverlay();
+}
+
+async function identifyObjectWithAI() {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!rectCanvas) {
+        showNotification("NO IMAGE CAPTURED // SNAP PHOTO FIRST");
+        return;
+    }
+
+    const aiBtn = document.getElementById('btn-ai-spec-match');
+    if (aiBtn) aiBtn.innerHTML = '<span class="action-icon">⏳</span><span>IDENTIFYING...</span>';
+    showNotification("🤖 IDENTIFYING OBJECT MAKE & MODEL WITH VISION AI...");
+
+    try {
+        const p = currentSketchVector.parameters || {};
+        const payload = {
+            image: rectCanvas.toDataURL('image/jpeg', 0.8),
+            detected_length: p.case_length,
+            detected_width: p.case_width,
+            has_notch: Boolean(currentSketchVector.complexNotch)
+        };
+
+        const res = await fetch(`${API_BASE}/vision/identify`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+
+        if (data && data.status === 'ok' && data.spec && data.spec.identified) {
+            const spec = data.spec;
+            const dims = spec.nominal_dimensions || {};
+            const nomL = dims.length_mm || p.case_length;
+            const nomW = dims.width_mm || p.case_width;
+            const nomT = dims.thickness_mm || p.case_thickness || 8.8;
+            const nomR = dims.corner_radius_mm || p.corner_radius || 9.5;
+
+            const msg = `🤖 IDENTIFIED: ${spec.manufacturer} ${spec.model}\n\nOfficial Factory Nominal Specs:\n• Length: ${nomL} mm (Vision detected: ${p.case_length} mm)\n• Width: ${nomW} mm (Vision detected: ${p.case_width} mm)\n• Thickness: ${nomT} mm\n• Corner Radius: ${nomR} mm\n\nSnap blueprint and 3D solid to official manufacturer CAD specifications?`;
+            
+            if (confirm(msg)) {
+                currentSketchVector.parameters.case_length = nomL;
+                currentSketchVector.parameters.case_width = nomW;
+                currentSketchVector.parameters.case_thickness = nomT;
+                currentSketchVector.parameters.corner_radius = nomR;
+                currentSketchVector.officialModel = `${spec.manufacturer} ${spec.model}`;
+
+                // Sync directly into blueprint
+                convertSketchToBlueprint();
+                showNotification(`✓ SNAPPED TO OFFICIAL ${spec.manufacturer.toUpperCase()} NOMINAL SPECS!`);
+            } else {
+                showNotification("KEPT LIVE VISION MEASUREMENTS");
+            }
+        } else {
+            showNotification("AI IDENTIFIER: Object brand not recognized. Using physical vision measurements.");
+        }
+    } catch(e) {
+        console.warn("[AI SPEC] Identification error:", e);
+        showNotification("AI SPEC MATCH: Unable to reach vision model. Using physical measurements.");
+    } finally {
+        if (aiBtn) aiBtn.innerHTML = '<span class="action-icon">🤖</span><span>AI SPEC MATCH</span>';
+    }
 }
 
 function convertSketchToBlueprint() {

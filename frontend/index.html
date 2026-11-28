@@ -348,7 +348,8 @@
                         </select>
 
                         <button class="cyber-mini-btn btn-auto-paper" id="btn-auto-detect-paper" onclick="autoDetectPaperSheet()" title="Automatically find the 4 corners of the white paper on your desk">✨ AUTO-FIND PAPER</button>
-                        <button class="cyber-mini-btn" id="btn-flip-paper" onclick="togglePaperOrientation()" title="Rotate Paper 90° (Portrait / Landscape)">🔄 90°</button>
+                        <button class="cyber-mini-btn" id="btn-cam-rotate" onclick="rotateCameraFeed()" title="Rotate live camera feed 90° clockwise (0°, 90°, 180°, 270°)">🔄 CAM 0°</button>
+                        <button class="cyber-mini-btn" id="btn-flip-paper" onclick="togglePaperOrientation()" title="Toggle Paper Aspect Ratio (Portrait / Landscape)">📄 ORIENT</button>
                         <button class="cyber-mini-btn" id="btn-mirror-cam" onclick="toggleCameraMirror()" title="Mirror Camera Feed Horizontally (Flip Left-to-Right)">🪞 MIRROR</button>
 
                         <button class="cyber-mini-btn" id="btn-switch-cam" onclick="cycleNextCamera()" title="Cycle to next detected video camera">🔄 SWITCH CAMERA</button>
@@ -494,6 +495,10 @@
                             <button class="cyber-action-btn btn-refine-sketch" onclick="refineSketchWithAnnotations()" title="Regenerate line-art contours incorporating your annotations and drawn corrections">
                                 <span class="action-icon">🔄</span>
                                 <span>REFINE SKETCH</span>
+                            </button>
+                            <button class="cyber-action-btn btn-ai-spec" id="btn-ai-spec-match" onclick="identifyObjectWithAI()" title="Identify brand/model with AI and snap to official manufacturer CAD specifications">
+                                <span class="action-icon">🤖</span>
+                                <span>AI SPEC MATCH</span>
                             </button>
                             <button class="cyber-action-btn btn-bambu" onclick="convertSketchToBlueprint()" title="Convert confirmed line-art sketch to dimensioned blueprint and 3D preview">
                                 <span class="action-icon">📋</span>
