@@ -17,6 +17,7 @@ import ctypes
 from ctypes import wintypes
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import urllib.parse
+import urllib.request
 
 def get_primary_local_ip() -> str:
     """Returns the primary non-loopback local network IP (e.g. 192.168.x.x) for LAN clients."""
@@ -57,6 +58,100 @@ CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, '..', '..'))
 FUSION_BRIDGE_DIR = os.path.join(PROJECT_ROOT, 'services', 'fusion_bridge')
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, 'frontend')
+SCRATCH_DIR = os.path.join(PROJECT_ROOT, 'scratch')
+os.makedirs(SCRATCH_DIR, exist_ok=True)
+BLUEPRINT_FILE = os.path.join(SCRATCH_DIR, 'blueprint_session.json')
+HUD_STATE_FILE = os.path.join(SCRATCH_DIR, 'hud_state.json')
+
+blueprint_lock = threading.Lock()
+hud_lock = threading.Lock()
+
+active_hud_state = {
+    "active_module": "BUILD",
+    "active_widget": "blueprint",
+    "updated_at": int(time.time())
+}
+
+def load_blueprint_session():
+    with blueprint_lock:
+        if os.path.exists(BLUEPRINT_FILE):
+            try:
+                with open(BLUEPRINT_FILE, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {
+            "version": 0,
+            "parameters": None,
+            "features": [],
+            "assembly": [],
+            "markup": None,
+            "updated_at": int(time.time())
+        }
+
+def save_blueprint_session(state):
+    with blueprint_lock:
+        state["updated_at"] = int(time.time())
+        try:
+            with open(BLUEPRINT_FILE, 'w', encoding='utf-8') as f:
+                json.dump(state, f, indent=2)
+        except Exception as e:
+            print(f"[BLUEPRINT] Error saving session: {e}", flush=True)
+    update_hud_state_file()
+
+def get_hud_context():
+    bp = load_blueprint_session()
+    with hud_lock:
+        cur_mod = active_hud_state.get("active_module", "BUILD")
+        cur_wid = active_hud_state.get("active_widget", "blueprint")
+
+    cam_top_path = os.path.join(SCRATCH_DIR, 'captures', 'multiview', 'top_latest.png')
+    desk_latest_path = os.path.join(SCRATCH_DIR, 'captures', 'desk_vision_latest.png')
+    has_cam = os.path.exists(cam_top_path) or os.path.exists(desk_latest_path)
+    cam_img_path = cam_top_path if os.path.exists(cam_top_path) else (desk_latest_path if os.path.exists(desk_latest_path) else None)
+
+    notepad_file = os.path.join(SCRATCH_DIR, 'notepad_latest.png')
+    has_notepad = os.path.exists(notepad_file)
+
+    context = {
+        "status": "ok",
+        "hud": {
+            "active_module": cur_mod,
+            "active_widget": cur_wid,
+            "deck_url": "http://127.0.0.1:8080"
+        },
+        "blueprint": {
+            "version": bp.get("version", 0),
+            "is_empty": bp.get("parameters") is None,
+            "parameters": bp.get("parameters"),
+            "features": bp.get("features", []),
+            "assembly": bp.get("assembly", []),
+            "markup": bp.get("markup"),
+            "updated_at": bp.get("updated_at")
+        },
+        "camera": {
+            "has_capture": has_cam,
+            "top_view_image": cam_img_path
+        },
+        "notepad": {
+            "has_notes": has_notepad,
+            "notes_image": notepad_file if has_notepad else None
+        },
+        "fusion": {
+            "is_connected": getattr(fusion_client, 'is_connected', False) if 'fusion_client' in globals() else False,
+            "parameters": demo_parameters if 'demo_parameters' in globals() else []
+        },
+        "timestamp": int(time.time())
+    }
+    return context
+
+def update_hud_state_file():
+    try:
+        ctx = get_hud_context()
+        with open(HUD_STATE_FILE, 'w', encoding='utf-8') as f:
+            json.dump(ctx, f, indent=2)
+    except Exception as e:
+        pass
 
 sys.path.insert(0, PROJECT_ROOT)
 sys.path.insert(0, FUSION_BRIDGE_DIR)
@@ -889,6 +984,16 @@ class BudEHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._send_json({'status': 'error', 'error': str(e)}, status=500)
 
+        elif path == '/api/hud/context':
+            self._send_json(get_hud_context())
+
+        elif path == '/api/blueprint/state':
+            self._send_json({'status': 'ok', 'blueprint': load_blueprint_session()})
+
+        elif path == '/api/blueprint/markup':
+            bp = load_blueprint_session()
+            self._send_json({'status': 'ok', 'markup': bp.get('markup')})
+
         else:
             # Fall back to serving static frontend files
             super().do_GET()
@@ -1199,7 +1304,6 @@ output = 'Camera reoriented to {preset}'
             result = None
             if gemini_key and image_data:
                 try:
-                    import urllib.request
                     clean_b64 = image_data.split(',')[-1] if ',' in image_data else image_data
                     ai_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
                     ai_payload = {
@@ -1273,6 +1377,51 @@ output = 'Camera reoriented to {preset}'
                     }
 
             self._send_json({'status': 'ok', 'spec': result})
+
+        elif path == '/api/hud/state':
+            with hud_lock:
+                if 'module' in req_data:
+                    active_hud_state["active_module"] = req_data['module']
+                if 'widget' in req_data:
+                    active_hud_state["active_widget"] = req_data['widget']
+                active_hud_state["updated_at"] = int(time.time())
+            update_hud_state_file()
+            self._send_json({'status': 'ok', 'hud': active_hud_state})
+
+        elif path == '/api/blueprint/state':
+            bp = load_blueprint_session()
+            bp["version"] = bp.get("version", 0) + 1
+            if "parameters" in req_data:
+                bp["parameters"] = req_data["parameters"]
+            if "features" in req_data:
+                bp["features"] = req_data["features"]
+            if "assembly" in req_data:
+                bp["assembly"] = req_data["assembly"]
+            if "complexCutout" in req_data:
+                bp["complexCutout"] = req_data["complexCutout"]
+            if "notes" in req_data:
+                bp["notes"] = req_data["notes"]
+            save_blueprint_session(bp)
+            self._send_json({'status': 'ok', 'blueprint': bp})
+
+        elif path == '/api/blueprint/markup':
+            bp = load_blueprint_session()
+            bp["markup"] = req_data.get("markup")
+            bp["version"] = bp.get("version", 0) + 1
+            save_blueprint_session(bp)
+            self._send_json({'status': 'ok', 'markup': bp["markup"]})
+
+        elif path == '/api/blueprint/clear':
+            empty_bp = {
+                "version": 1,
+                "parameters": None,
+                "features": [],
+                "assembly": [],
+                "markup": None,
+                "updated_at": int(time.time())
+            }
+            save_blueprint_session(empty_bp)
+            self._send_json({'status': 'ok', 'blueprint': empty_bp})
 
         elif path == '/api/vision/multiview':
             multiview_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures', 'multiview')

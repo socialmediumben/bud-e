@@ -4084,6 +4084,31 @@ body.cyber-body {
     height: 100%;
 }
 
+.blueprint-markup-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 5;
+}
+
+.blueprint-markup-canvas.drawing-active {
+    pointer-events: auto;
+    cursor: crosshair;
+}
+
+.btn-new-bp {
+    border-color: rgba(255, 45, 85, 0.6) !important;
+    color: #FF6688 !important;
+}
+
+.btn-new-bp:hover {
+    background: rgba(255, 45, 85, 0.25) !important;
+    box-shadow: 0 0 10px rgba(255, 45, 85, 0.5) !important;
+}
+
 .blueprint-scale-tag {
     padding: 3px 8px;
     font-size: 9px;

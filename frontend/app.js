@@ -44,6 +44,7 @@ window.addEventListener('DOMContentLoaded', () => {
     setInterval(fetchParameters, 4000);
     setInterval(fetchClipboard, 1500);
     setInterval(fetchMediaInfo, 3000);
+    setInterval(pollBlueprintSync, 1500);
     console.log("[BUD-E HUD] System background polling active (Status, Params, Clipboard, Media).");
 });
 
@@ -1400,18 +1401,27 @@ function activateWidgetStage(widgetId, moduleName) {
         stage.classList.add('active');
     }
 
-    // 2. Update Breadcrumb
+    // 2. Update Breadcrumb & Report Active HUD State to Backend
     const bcMod = document.getElementById('bc-module-label');
     const bcWid = document.getElementById('bc-widget-label');
 
-    if (bcMod) bcMod.innerText = (moduleName || workspaceConfig?.activeModule || "WORKSPACE").toUpperCase();
+    const modName = (moduleName || workspaceConfig?.activeModule || "BUILD").toUpperCase();
+    if (bcMod) bcMod.innerText = modName;
     if (bcWid) bcWid.innerText = meta.name || widgetId.toUpperCase();
+
+    // Report active screen state for Antigravity Zero-Copy context
+    fetch(`${API_BASE}/hud/state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ module: modName, widget: widgetId })
+    }).catch(() => {});
 
     // 3. Stage-specific activations
     if (widgetId === 'notepad') {
         setTimeout(resizeStylusCanvas, 60);
     } else if (widgetId === 'blueprint') {
         initBlueprintStage();
+        setTimeout(initBlueprintMarkupCanvas, 80);
     } else if (widgetId === 'viewport') {
         refreshViewportView();
     } else if (widgetId === 'cad') {
@@ -4518,7 +4528,14 @@ function clearActiveFaceCapture() {
     updateMultiViewCountBadge();
     returnToLiveCam();
     syncMultiViewSessionToBackend();
-    showNotification(`CLEARED [${face.toUpperCase()}] VIEW`);
+
+    if (face === 'top') {
+        currentSketchVector.parameters = {};
+        currentSketchVector.outer = [];
+        currentSketchVector.complexNotch = null;
+        clearBlueprintSession();
+    }
+    showNotification(`CLEARED [${face.toUpperCase()}] VIEW & RESET BLUEPRINT`);
 }
 
 function updateMultiViewCountBadge() {
@@ -4563,59 +4580,197 @@ function openBlueprintStage() {
 // ==========================================================================
 // INTERACTIVE BLUEPRINT & SPECIFICATION ENGINE (BUD-E v1.5.0)
 // ==========================================================================
+let blueprintVersion = -1;
 let blueprintState = {
+    version: 0,
     drawMode: 'all',
-    parameters: {
-        "case_length": { value: 96.0, override: 96.0, unit: "mm", comment: "Overall body length" },
-        "case_width": { value: 52.0, override: 52.0, unit: "mm", comment: "Overall body width" },
-        "case_thickness": { value: 8.8, override: 8.8, unit: "mm", comment: "Body thickness" },
-        "corner_radius": { value: 8.0, override: 8.0, unit: "mm", comment: "Corner fillet radius" },
-        "lanyard_hole_dia": { value: 9.5, override: 9.5, unit: "mm", comment: "Carabiner lanyard loop" }
-    },
-    features: [
-        {
-            type: "base_extrude",
-            profile: "rounded_rectangle",
-            plane: "XY",
-            params: { length: "case_length", width: "case_width", radius: "corner_radius" },
-            depth: "case_thickness"
-        },
-        {
-            type: "cutout_hole",
-            plane: "XY",
-            diameter: "lanyard_hole_dia",
-            offset_from: "top_right",
-            offset_x: 10.0,
-            offset_y: 10.0,
-            depth: "case_thickness"
-        }
-    ]
+    parameters: null,
+    features: [],
+    assembly: [],
+    markup: null,
+    complexCutout: null,
+    notes: ''
 };
 
+let blueprintMarkupCanvas = null;
+let blueprintMarkupCtx = null;
+let isDrawingBlueprintMarkup = false;
+let blueprintMarkupTool = 'none'; // 'pen', 'callout', 'none'
+let lastBpMarkupX = 0, lastBpMarkupY = 0;
+let bpMarkupStrokes = [];
+
 async function initBlueprintStage() {
-    // Automatically synchronize measured vision parameters if available
-    if (currentSketchVector && currentSketchVector.parameters && currentSketchVector.parameters.case_length) {
-        const p = currentSketchVector.parameters;
-        if (!blueprintState.parameters.case_length) blueprintState.parameters.case_length = {};
-        blueprintState.parameters.case_length.value = p.case_length;
-        blueprintState.parameters.case_length.override = p.case_length;
-
-        if (!blueprintState.parameters.case_width) blueprintState.parameters.case_width = {};
-        blueprintState.parameters.case_width.value = p.case_width;
-        blueprintState.parameters.case_width.override = p.case_width;
-
-        if (!blueprintState.parameters.corner_radius) blueprintState.parameters.corner_radius = {};
-        blueprintState.parameters.corner_radius.value = p.corner_radius;
-        blueprintState.parameters.corner_radius.override = p.corner_radius;
-
-        if (!blueprintState.parameters.case_thickness) blueprintState.parameters.case_thickness = {};
-        blueprintState.parameters.case_thickness.value = p.case_thickness;
-        blueprintState.parameters.case_thickness.override = p.case_thickness;
-    }
-
+    initBlueprintMarkupCanvas();
     renderBlueprintParamTable();
     renderBlueprintSVG();
     initBlueprint3D();
+    await pollBlueprintSync();
+}
+
+async function pollBlueprintSync() {
+    try {
+        const res = await fetch(`${API_BASE}/blueprint/state`);
+        const data = await res.json();
+        if (data && data.status === 'ok' && data.blueprint) {
+            const bp = data.blueprint;
+            if (bp.version !== blueprintVersion) {
+                blueprintVersion = bp.version;
+                blueprintState.version = bp.version;
+                blueprintState.parameters = bp.parameters;
+                blueprintState.features = bp.features || [];
+                blueprintState.assembly = bp.assembly || [];
+                blueprintState.complexCutout = bp.complexCutout || null;
+                blueprintState.notes = bp.notes || '';
+                renderBlueprintParamTable();
+                renderBlueprintSVG();
+                updateBlueprint3D();
+                if (bp.parameters) {
+                    const statusEl = document.getElementById('blueprint-status-text');
+                    if (statusEl) statusEl.innerText = `ACTIVE SPEC // ${bp.notes || 'SYNCHRONIZED WITH ANTIGRAVITY'}`;
+                }
+            }
+        }
+    } catch(e) {}
+}
+
+function initBlueprintMarkupCanvas() {
+    blueprintMarkupCanvas = document.getElementById('blueprint-markup-canvas');
+    const wrap = document.getElementById('blueprint-canvas-wrap');
+    if (!blueprintMarkupCanvas || !wrap) return;
+
+    blueprintMarkupCanvas.width = wrap.clientWidth || 600;
+    blueprintMarkupCanvas.height = wrap.clientHeight || 400;
+    blueprintMarkupCtx = blueprintMarkupCanvas.getContext('2d');
+
+    setupBlueprintMarkupInteraction();
+}
+
+function setBlueprintMarkupTool(tool) {
+    if (blueprintMarkupTool === tool) {
+        blueprintMarkupTool = 'none';
+    } else {
+        blueprintMarkupTool = tool;
+    }
+
+    document.querySelectorAll('.blueprint-markup-toggles .cyber-mini-btn').forEach(b => b.classList.remove('active'));
+    if (blueprintMarkupTool === 'pen') document.getElementById('btn-bp-tool-pen')?.classList.add('active');
+    else if (blueprintMarkupTool === 'callout') document.getElementById('btn-bp-tool-callout')?.classList.add('active');
+
+    if (blueprintMarkupCanvas) {
+        blueprintMarkupCanvas.classList.toggle('drawing-active', blueprintMarkupTool !== 'none');
+    }
+    showNotification(`BLUEPRINT MARKUP: ${blueprintMarkupTool.toUpperCase()}`);
+}
+
+function setupBlueprintMarkupInteraction() {
+    if (!blueprintMarkupCanvas) return;
+
+    function getCoords(e) {
+        const rect = blueprintMarkupCanvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+            x: clientX - rect.left,
+            y: clientY - rect.top
+        };
+    }
+
+    blueprintMarkupCanvas.addEventListener('mousedown', (e) => {
+        if (blueprintMarkupTool === 'none') return;
+        const p = getCoords(e);
+        if (blueprintMarkupTool === 'callout') {
+            const note = prompt("Enter feature note or annotation for Antigravity:", "CLIP NOTCH: Needs complex geometry");
+            if (note) {
+                drawCalloutBadge(blueprintMarkupCtx, p.x, p.y, note);
+                bpMarkupStrokes.push({ type: 'callout', x: p.x, y: p.y, text: note });
+                uploadBlueprintMarkup();
+                showNotification(`ANNOTATION SAVED: "${note}"`);
+            }
+            return;
+        }
+        isDrawingBlueprintMarkup = true;
+        lastBpMarkupX = p.x;
+        lastBpMarkupY = p.y;
+        bpMarkupStrokes.push({ type: 'stroke_start', x: p.x, y: p.y });
+    });
+
+    window.addEventListener('mousemove', (e) => {
+        if (!isDrawingBlueprintMarkup || blueprintMarkupTool === 'none' || !blueprintMarkupCtx) return;
+        const p = getCoords(e);
+        blueprintMarkupCtx.save();
+        blueprintMarkupCtx.strokeStyle = '#FFB300';
+        blueprintMarkupCtx.lineWidth = 3;
+        blueprintMarkupCtx.lineCap = 'round';
+        blueprintMarkupCtx.beginPath();
+        blueprintMarkupCtx.moveTo(lastBpMarkupX, lastBpMarkupY);
+        blueprintMarkupCtx.lineTo(p.x, p.y);
+        blueprintMarkupCtx.stroke();
+        blueprintMarkupCtx.restore();
+        bpMarkupStrokes.push({ type: 'stroke_point', x: p.x, y: p.y });
+        lastBpMarkupX = p.x;
+        lastBpMarkupY = p.y;
+    });
+
+    window.addEventListener('mouseup', () => {
+        if (isDrawingBlueprintMarkup) {
+            isDrawingBlueprintMarkup = false;
+            uploadBlueprintMarkup();
+        }
+    });
+}
+
+async function uploadBlueprintMarkup() {
+    if (!blueprintMarkupCanvas) return;
+    try {
+        const dataUrl = blueprintMarkupCanvas.toDataURL('image/png');
+        await fetch(`${API_BASE}/blueprint/markup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                markup: {
+                    dataUrl: dataUrl,
+                    strokes: bpMarkupStrokes,
+                    updated_at: Date.now()
+                }
+            })
+        });
+        showNotification("✓ BLUEPRINT ANNOTATIONS SYNCED TO ANTIGRAVITY");
+    } catch(e) {
+        console.warn("[BLUEPRINT] Markup upload error:", e);
+    }
+}
+
+async function clearBlueprintMarkup() {
+    if (blueprintMarkupCtx && blueprintMarkupCanvas) {
+        blueprintMarkupCtx.clearRect(0, 0, blueprintMarkupCanvas.width, blueprintMarkupCanvas.height);
+    }
+    bpMarkupStrokes = [];
+    try {
+        await fetch(`${API_BASE}/blueprint/markup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ markup: null })
+        });
+    } catch(e) {}
+    showNotification("BLUEPRINT MARKUP CLEARED");
+}
+
+async function clearBlueprintSession() {
+    try {
+        await fetch(`${API_BASE}/blueprint/clear`, { method: 'POST' });
+        blueprintState.parameters = null;
+        blueprintState.features = [];
+        blueprintState.assembly = [];
+        blueprintState.complexCutout = null;
+        blueprintState.notes = '';
+        clearBlueprintMarkup();
+        renderBlueprintParamTable();
+        renderBlueprintSVG();
+        updateBlueprint3D();
+        showNotification("✓ BLUEPRINT CLEARED TO FRESH DRAFTING SHEET");
+    } catch(e) {
+        console.warn("[BLUEPRINT] Clear error:", e);
+    }
 }
 
 async function runVisionAutoAnalysis() {
@@ -4661,18 +4816,27 @@ function renderBlueprintParamTable() {
     const tbody = document.getElementById('blueprint-param-tbody');
     if (!tbody) return;
 
+    if (!blueprintState.parameters || Object.keys(blueprintState.parameters).length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:rgba(255,255,255,0.4); padding:24px; font-family:monospace;">TECHNICAL DRAFTING GRID READY // PROMPT ANTIGRAVITY IN CHAT</td></tr>`;
+        return;
+    }
+
     tbody.innerHTML = Object.entries(blueprintState.parameters).map(([key, p]) => {
+        const val = typeof p.value === 'number' ? p.value.toFixed(1) : p.value;
+        const ovr = typeof p.override === 'number' ? p.override.toFixed(1) : (p.override || val);
+        const unit = p.unit || 'mm';
+        const cmt = p.comment || 'Specification';
         return `
             <tr>
                 <td style="font-weight:700; color:#00F0FF;">${key}</td>
-                <td style="color:rgba(255,255,255,0.7);">${p.value.toFixed(1)} ${p.unit}</td>
+                <td style="color:rgba(255,255,255,0.7);">${val} ${unit}</td>
                 <td>
                     <input type="number" step="0.1" class="blueprint-override-input" 
-                           value="${p.override.toFixed(1)}" 
+                           value="${ovr}" 
                            onchange="onBlueprintParamChange('${key}', this.value)" />
-                    <span style="font-size:10px; color:rgba(255,255,255,0.5);">${p.unit}</span>
+                    <span style="font-size:10px; color:rgba(255,255,255,0.5);">${unit}</span>
                 </td>
-                <td style="color:#FFB300; font-size:10px;">${p.comment}</td>
+                <td style="color:#FFB300; font-size:10px;">${cmt}</td>
             </tr>
         `;
     }).join('');
@@ -4680,7 +4844,7 @@ function renderBlueprintParamTable() {
 
 function onBlueprintParamChange(key, val) {
     const num = parseFloat(val);
-    if (!isNaN(num) && blueprintState.parameters[key]) {
+    if (!isNaN(num) && blueprintState.parameters && blueprintState.parameters[key]) {
         blueprintState.parameters[key].override = num;
         renderBlueprintSVG();
         updateBlueprint3D();
@@ -4690,6 +4854,7 @@ function onBlueprintParamChange(key, val) {
 }
 
 function resetParametricDefaults() {
+    if (!blueprintState.parameters) return;
     for (const p of Object.values(blueprintState.parameters)) {
         p.override = p.value;
     }
@@ -4700,6 +4865,7 @@ function resetParametricDefaults() {
 }
 
 function addNewBlueprintParam() {
+    if (!blueprintState.parameters) blueprintState.parameters = {};
     const name = prompt("Enter parameter name (e.g. wall_thickness):");
     if (!name) return;
     const cleanName = name.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
@@ -4720,6 +4886,21 @@ function addNewBlueprintParam() {
 function renderBlueprintSVG() {
     const svg = document.getElementById('blueprint-svg');
     if (!svg) return;
+
+    if (!blueprintState.parameters || Object.keys(blueprintState.parameters).length === 0) {
+        svg.innerHTML = `
+            <pattern id="eng-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(0, 240, 255, 0.05)" stroke-width="0.5"/>
+            </pattern>
+            <rect width="600" height="400" fill="url(#eng-grid)" />
+            <circle cx="300" cy="200" r="45" fill="none" stroke="rgba(0, 240, 255, 0.2)" stroke-dasharray="4,4" />
+            <line x1="240" y1="200" x2="360" y2="200" stroke="rgba(0, 240, 255, 0.3)" />
+            <line x1="300" y1="140" x2="300" y2="260" stroke="rgba(0, 240, 255, 0.3)" />
+            <text x="300" y="195" fill="#00F0FF" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">TECHNICAL DRAFTING SHEET READY</text>
+            <text x="300" y="215" fill="rgba(255, 255, 255, 0.5)" font-family="monospace" font-size="10" text-anchor="middle">PROMPT ANTIGRAVITY IN CHAT OR CAPTURE DESK CAM PHOTO</text>
+        `;
+        return;
+    }
 
     const L = blueprintState.parameters.case_length?.override || 96.0;
     const W = blueprintState.parameters.case_width?.override || 52.0;
@@ -4915,6 +5096,16 @@ function updateBlueprint3D() {
     const H = bp3d.canvas.height;
 
     ctx.clearRect(0, 0, W, H);
+
+    if (!blueprintState.parameters || Object.keys(blueprintState.parameters).length === 0) {
+        ctx.save();
+        ctx.font = 'bold 11px monospace';
+        ctx.fillStyle = 'rgba(0, 240, 255, 0.4)';
+        ctx.textAlign = 'center';
+        ctx.fillText("READY FOR 3D SPECIFICATION", W / 2, H / 2);
+        ctx.restore();
+        return;
+    }
 
     const L = (blueprintState.parameters.case_length?.override || 96.0);
     const Wd = (blueprintState.parameters.case_width?.override || 52.0);

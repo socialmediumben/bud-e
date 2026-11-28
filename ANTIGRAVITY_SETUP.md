@@ -105,3 +105,71 @@ Supported Actions:
 5. **`DESK CAM` (`stage-camera`):** Overhead machine vision with calibrated homography on 1-inch cutting mat.
 6. **`BLUEPRINT` (`stage-blueprint`):** 2D orthographic drawing, dimension callouts, and 3D WebGL solid inspection.
 7. **`SYSTEM` (`stage-status` & `stage-assistant`):** Multi-device LAN access, telemetry, and Antigravity handoff launcher.
+
+---
+
+## 6. Antigravity + HUD Blueprint Co-Pilot Protocol (Zero Copy-Paste)
+
+### Mandatory Turn Rule: Always Inspect Live HUD State
+At the start of analyzing any user prompt or CAD design request, **always check `scratch/hud_state.json`** (or curl `http://127.0.0.1:8080/api/hud/context`):
+1. **Active Screen:** Check `hud.active_widget` to know what screen the user is looking at (`blueprint`, `cam`, `cad`, `notepad`).
+2. **Desk Vision:** Check `camera.top_view_image` (`scratch/captures/multiview/top_latest.png`) to inspect any photo the user just took on their desk.
+3. **Blueprint Markup & Annotations:** Check `blueprint.markup` (`scratch/blueprint_markup.json`). If the user circled or annotated an area in the HUD, read their drawn strokes and text notes immediately!
+
+### Pushing Blueprint Specifications to the HUD
+When you identify an object or design a model, write directly to the HUD Blueprint via:
+- POST to `http://127.0.0.1:8080/api/blueprint/state` (or edit `scratch/blueprint_session.json`):
+```json
+{
+  "parameters": {
+    "case_length": { "value": 100.54, "override": 100.54, "unit": "mm", "comment": "Official nominal length" },
+    "case_width": { "value": 52.42, "override": 52.42, "unit": "mm", "comment": "Official nominal width" },
+    "case_thickness": { "value": 8.95, "override": 8.95, "unit": "mm", "comment": "Official nominal thickness" },
+    "corner_radius": { "value": 9.5, "override": 9.5, "unit": "mm", "comment": "Silicone corner bumper" }
+  },
+  "features": [
+    {
+      "type": "base_extrude",
+      "profile": "rounded_rectangle",
+      "plane": "XY",
+      "params": { "length": "case_length", "width": "case_width", "radius": "corner_radius" },
+      "depth": "case_thickness"
+    }
+  ],
+  "complexCutout": [
+    [-38.0, 15.0], [-28.0, 22.0], [-22.0, 16.0], [-32.0, 9.0]
+  ],
+  "notes": "SanDisk Extreme Portable SSD (V2) // Nominal Manufacturer CAD Specs"
+}
+```
+The HUD will instantly render the 2D orthographic projections, caliper parameter table, and 3D WebGL solid live!
+
+### Designing Custom 3D Printable Enclosures (Assembly Mode)
+When the user requests an enclosure or case (e.g. "design a 3D printable travel case for this SSD"):
+Generate an **Assembly** payload:
+```json
+{
+  "assembly": [
+    {
+      "name": "SanDisk Extreme SSD",
+      "role": "reference",
+      "color": "#00F0FF",
+      "params": { "length": 100.5, "width": 52.4, "thickness": 8.95, "radius": 9.5 }
+    },
+    {
+      "name": "Travel Protective Case",
+      "role": "printable",
+      "color": "#FF9900",
+      "params": {
+        "case_length": { "value": 108.5, "override": 108.5, "unit": "mm", "comment": "Outer case length (+4mm walls)" },
+        "case_width": { "value": 60.5, "override": 60.5, "unit": "mm", "comment": "Outer case width (+4mm walls)" },
+        "case_thickness": { "value": 14.0, "override": 14.0, "unit": "mm", "comment": "Full case depth with lid" },
+        "wall_thickness": { "value": 2.4, "override": 2.4, "unit": "mm", "comment": "Print wall thickness" },
+        "fit_clearance": { "value": 0.4, "override": 0.4, "unit": "mm", "comment": "Slip fit tolerance" }
+      }
+    }
+  ],
+  "notes": "Protective Travel Enclosure // Reference SSD Nested Inside"
+}
+```
+The user sees the case enclosing the SSD in the HUD and can click **`DIRECT TO BAMBU`** to slice and print!
