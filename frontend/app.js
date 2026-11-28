@@ -2400,6 +2400,21 @@ function togglePaperOrientation() {
 let liveCamZoom = 1.0;          // 1.0x to 3.5x digital zoom
 let liveCamPanX = 0.5;          // Normalized center X (0..1)
 let liveCamPanY = 0.5;          // Normalized center Y (0..1)
+let isDeskCamMirrored = false;  // Horizontal mirror toggle
+
+try {
+    isDeskCamMirrored = localStorage.getItem('bude_cam_mirrored') === 'true';
+} catch(e) {}
+
+function toggleCameraMirror() {
+    isDeskCamMirrored = !isDeskCamMirrored;
+    try {
+        localStorage.setItem('bude_cam_mirrored', isDeskCamMirrored ? 'true' : 'false');
+    } catch(e) {}
+    const btn = document.getElementById('btn-mirror-cam');
+    if (btn) btn.classList.toggle('active', isDeskCamMirrored);
+    showNotification(`CAMERA MIRROR: ${isDeskCamMirrored ? 'ON (HORIZONTALLY FLIPPED)' : 'OFF (NORMAL)'}`);
+}
 
 // Desk Cam Display Canvas & Live Stream State
 let deskCamDisplayCanvas = null;
@@ -2473,6 +2488,9 @@ async function initDeskCam() {
         const saved = localStorage.getItem('bude_cam_calib_pts');
         if (saved) calibCorners = JSON.parse(saved);
     } catch(e) {}
+
+    const mirrorBtn = document.getElementById('btn-mirror-cam');
+    if (mirrorBtn) mirrorBtn.classList.toggle('active', isDeskCamMirrored);
 
     // Setup interactive overlay listeners once
     setupCalibrationInteraction();
@@ -2674,7 +2692,15 @@ function startLiveRenderLoop() {
             const srcX = Math.max(0, Math.min(maxOffsetX, maxOffsetX * liveCamPanX));
             const srcY = Math.max(0, Math.min(maxOffsetY, maxOffsetY * liveCamPanY));
 
-            deskCamDisplayCtx.drawImage(deskCamVideo, srcX, srcY, cropW, cropH, 0, 0, vW, vH);
+            if (isDeskCamMirrored) {
+                deskCamDisplayCtx.save();
+                deskCamDisplayCtx.translate(vW, 0);
+                deskCamDisplayCtx.scale(-1, 1);
+                deskCamDisplayCtx.drawImage(deskCamVideo, srcX, srcY, cropW, cropH, 0, 0, vW, vH);
+                deskCamDisplayCtx.restore();
+            } else {
+                deskCamDisplayCtx.drawImage(deskCamVideo, srcX, srcY, cropW, cropH, 0, 0, vW, vH);
+            }
 
             // Periodically check for pure black frame (e.g. lens shutter closed or wrong cam)
             if (timestamp - lastBlackFrameCheckTime > 800) {
@@ -2997,7 +3023,7 @@ function setupCalibrationInteraction() {
 
 // ==========================================================================
 // AUTOMATIC WHITE PAPER DETECTION & HOMOGRAPHY RECTIFICATION
-// Uses pixel luminance & saturation thresholding to isolate white sheet
+// Uses adaptive contrast thresholding & quadrant centroid distance clustering
 // ==========================================================================
 function autoDetectPaperSheet(quiet = false) {
     const sourceEl = (deskCamDisplayCanvas && deskCamDisplayCanvas.width > 0) ? deskCamDisplayCanvas : deskCamVideo;
@@ -3012,8 +3038,8 @@ function autoDetectPaperSheet(quiet = false) {
         return false;
     }
 
-    const sampleW = 400;
-    const sampleH = Math.round(400 * (srcH / srcW)) || 300;
+    const sampleW = 320;
+    const sampleH = Math.round(320 * (srcH / srcW)) || 240;
     const sampleCanvas = document.createElement('canvas');
     sampleCanvas.width = sampleW;
     sampleCanvas.height = sampleH;
@@ -3023,27 +3049,42 @@ function autoDetectPaperSheet(quiet = false) {
     const imgData = sampleCtx.getImageData(0, 0, sampleW, sampleH);
     const data = imgData.data;
 
-    // Scan for white paper pixels (high luminance, low saturation)
+    // Step 1: Find peak luminance in frame (white paper is the brightest diffuse region)
+    let maxLum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+        const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        if (lum > maxLum) maxLum = lum;
+    }
+
+    if (maxLum < 100) {
+        if (!quiet) showNotification("IMAGE TOO DARK FOR PAPER DETECTION");
+        return false;
+    }
+
+    // White paper: within 70% of peak luminance, and low color saturation (< 0.22)
+    // Wood desk has high yellow/red saturation (> 0.30) and lower brightness (< 65% of max)
+    const lumThreshold = Math.max(130, maxLum * 0.72);
     const whitePoints = [];
     const marginX = sampleW * 0.02;
     const marginY = sampleH * 0.02;
 
-    for (let y = 0; y < sampleH; y++) {
-        for (let x = 0; x < sampleW; x++) {
+    let sumX = 0, sumY = 0;
+    for (let y = Math.round(marginY); y < sampleH - marginY; y++) {
+        for (let x = Math.round(marginX); x < sampleW - marginX; x++) {
             const idx = (y * sampleW + x) * 4;
             const r = data[idx];
             const g = data[idx + 1];
             const b = data[idx + 2];
 
             const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-            const maxVal = Math.max(r, g, b);
-            const minVal = Math.min(r, g, b);
-            const sat = maxVal > 0 ? (maxVal - minVal) / maxVal : 0;
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
 
-            if (lum > 150 && sat < 0.32) {
-                if (x >= marginX && x <= sampleW - marginX && y >= marginY && y <= sampleH - marginY) {
-                    whitePoints.push({ x, y });
-                }
+            if (lum >= lumThreshold && sat < 0.25) {
+                whitePoints.push({ x, y });
+                sumX += x;
+                sumY += y;
             }
         }
     }
@@ -3054,29 +3095,32 @@ function autoDetectPaperSheet(quiet = false) {
         return false;
     }
 
-    // Extreme projections along diagonals:
-    // Top-Left: minimizes (x + y)
-    // Top-Right: maximizes (x - y)
-    // Bottom-Right: maximizes (x + y)
-    // Bottom-Left: minimizes (x - y)
-    let tlPt = null, trPt = null, brPt = null, blPt = null;
-    let minTL = Infinity, maxTR = -Infinity, maxBR = -Infinity, minBL = Infinity;
+    const cx = sumX / totalPts;
+    const cy = sumY / totalPts;
 
+    // Step 2: In each of the 4 quadrants around the paper centroid,
+    // find the corner as the point farthest from centroid (ignoring top 2% outlier speckles)
+    const qTL = [], qTR = [], qBR = [], qBL = [];
     for (let i = 0; i < totalPts; i++) {
         const p = whitePoints[i];
-
-        const tlScore = p.x + p.y;
-        if (tlScore < minTL) { minTL = tlScore; tlPt = p; }
-
-        const trScore = p.x - p.y;
-        if (trScore > maxTR) { maxTR = trScore; trPt = p; }
-
-        const brScore = p.x + p.y;
-        if (brScore > maxBR) { maxBR = brScore; brPt = p; }
-
-        const blScore = p.x - p.y;
-        if (blScore < minBL) { minBL = blScore; blPt = p; }
+        const distSq = (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy);
+        if (p.x < cx && p.y < cy) qTL.push({ p, distSq });
+        else if (p.x >= cx && p.y < cy) qTR.push({ p, distSq });
+        else if (p.x >= cx && p.y >= cy) qBR.push({ p, distSq });
+        else if (p.x < cx && p.y >= cy) qBL.push({ p, distSq });
     }
+
+    function getRobustExtreme(arr) {
+        if (arr.length === 0) return null;
+        arr.sort((a, b) => b.distSq - a.distSq);
+        const idx = Math.min(arr.length - 1, Math.floor(arr.length * 0.03));
+        return arr[idx].p;
+    }
+
+    const tlPt = getRobustExtreme(qTL);
+    const trPt = getRobustExtreme(qTR);
+    const brPt = getRobustExtreme(qBR);
+    const blPt = getRobustExtreme(qBL);
 
     if (!tlPt || !trPt || !brPt || !blPt) {
         if (!quiet) showNotification("FAILED TO ISOLATE 4 PAPER CORNERS");
@@ -3089,21 +3133,17 @@ function autoDetectPaperSheet(quiet = false) {
     const normBR = { x: Math.max(0.01, Math.min(0.99, brPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, brPt.y / sampleH)) };
     const normBL = { x: Math.max(0.01, Math.min(0.99, blPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, blPt.y / sampleH)) };
 
-    // Auto-detect portrait vs landscape orientation
-    const topWidth = Math.hypot(normTR.x - normTL.x, normTR.y - normTL.y);
-    const bottomWidth = Math.hypot(normBR.x - normBL.x, normBR.y - normBL.y);
-    const leftHeight = Math.hypot(normBL.x - normTL.x, normBL.y - normTL.y);
-    const rightHeight = Math.hypot(normBR.x - normTR.x, normBR.y - normTR.y);
+    // Auto-detect portrait vs landscape in REAL CAMERA PIXEL SPACE (not normalized space!)
+    const topWidth = Math.hypot((normTR.x - normTL.x) * srcW, (normTR.y - normTL.y) * srcH);
+    const bottomWidth = Math.hypot((normBR.x - normBL.x) * srcW, (normBR.y - normBL.y) * srcH);
+    const leftHeight = Math.hypot((normBL.x - normTL.x) * srcW, (normBL.y - normTL.y) * srcH);
+    const rightHeight = Math.hypot((normBR.x - normTR.x) * srcW, (normBR.y - normTR.y) * srcH);
 
     const avgWidth = (topWidth + bottomWidth) / 2;
     const avgHeight = (leftHeight + rightHeight) / 2;
 
     if (calibTarget.isPaper) {
-        if (avgWidth > avgHeight * 1.05) {
-            calibTarget.orientation = 'landscape';
-        } else if (avgHeight > avgWidth * 1.05) {
-            calibTarget.orientation = 'portrait';
-        }
+        calibTarget.orientation = (avgWidth > avgHeight * 1.05) ? 'landscape' : 'portrait';
     }
 
     calibCorners = [normTL, normTR, normBR, normBL];
@@ -3264,13 +3304,6 @@ function snapAndRectifyDeskCam() {
         return;
     }
 
-    const targetWInches = getCalibTargetWidth();
-    const targetHInches = getCalibTargetHeight();
-    const outW = Math.round(targetWInches * RECTIFIED_PPI);
-    const outH = Math.round(targetHInches * RECTIFIED_PPI);
-
-    showNotification(`RECTIFYING PERSPECTIVE HOMOGRAPHY (1:1 SCALE // ${targetWInches.toFixed(1)}" × ${targetHInches.toFixed(1)}")...`);
-
     // Offscreen raw snapshot canvas (captures current live view with digital zoom)
     const rawCanvas = document.createElement('canvas');
     rawCanvas.width = srcW;
@@ -3278,16 +3311,39 @@ function snapAndRectifyDeskCam() {
     const rawCtx = rawCanvas.getContext('2d');
     rawCtx.drawImage(sourceEl, 0, 0, rawCanvas.width, rawCanvas.height);
 
-    // Target rectified canvas
-    const rectCanvas = document.getElementById('cam-rectified-canvas');
-    rectCanvas.width = outW;
-    rectCanvas.height = outH;
-
     // Corner positions in source display canvas pixels
     const srcQuad = calibCorners.map(p => ({
         x: p.x * rawCanvas.width,
         y: p.y * rawCanvas.height
     }));
+
+    // Auto-sync orientation from physical corner pins in camera pixel space
+    if (calibTarget.isPaper) {
+        const pTopW = Math.hypot(srcQuad[1].x - srcQuad[0].x, srcQuad[1].y - srcQuad[0].y);
+        const pBotW = Math.hypot(srcQuad[2].x - srcQuad[3].x, srcQuad[2].y - srcQuad[3].y);
+        const pLeftH = Math.hypot(srcQuad[3].x - srcQuad[0].x, srcQuad[3].y - srcQuad[0].y);
+        const pRightH = Math.hypot(srcQuad[2].x - srcQuad[1].x, srcQuad[2].y - srcQuad[1].y);
+        const pAvgW = (pTopW + pBotW) / 2;
+        const pAvgH = (pLeftH + pRightH) / 2;
+
+        if (pAvgW > pAvgH * 1.05) {
+            calibTarget.orientation = 'landscape';
+        } else if (pAvgH > pAvgW * 1.05) {
+            calibTarget.orientation = 'portrait';
+        }
+    }
+
+    const targetWInches = getCalibTargetWidth();
+    const targetHInches = getCalibTargetHeight();
+    const outW = Math.round(targetWInches * RECTIFIED_PPI);
+    const outH = Math.round(targetHInches * RECTIFIED_PPI);
+
+    showNotification(`RECTIFYING PERSPECTIVE HOMOGRAPHY (1:1 SCALE // ${targetWInches.toFixed(1)}" × ${targetHInches.toFixed(1)}" ${calibTarget.orientation.toUpperCase()})...`);
+
+    // Target rectified canvas
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    rectCanvas.width = outW;
+    rectCanvas.height = outH;
 
     // Pure Homography Bilinear Backward Mapping
     warpPerspectiveHomography(rawCanvas, rectCanvas, srcQuad, outW, outH);
@@ -4874,6 +4930,34 @@ function drawCalloutBadge(ctx, x, y, text) {
     ctx.restore();
 }
 
+function simplifyPolygon(points, tolerance) {
+    if (!points || points.length <= 4) return points || [];
+    function getSqSegDist(p, p1, p2) {
+        let x = p1[0], y = p1[1], dx = p2[0] - x, dy = p2[1] - y;
+        if (dx !== 0 || dy !== 0) {
+            const t = ((p[0] - x) * dx + (p[1] - y) * dy) / (dx * dx + dy * dy);
+            if (t > 1) { x = p2[0]; y = p2[1]; }
+            else if (t > 0) { x += dx * t; y += dy * t; }
+        }
+        dx = p[0] - x; dy = p[1] - y;
+        return dx * dx + dy * dy;
+    }
+    function rdp(pts, sqTol) {
+        let maxSqDist = sqTol, index = -1;
+        for (let i = 1; i < pts.length - 1; i++) {
+            const d = getSqSegDist(pts[i], pts[0], pts[pts.length - 1]);
+            if (d > maxSqDist) { index = i; maxSqDist = d; }
+        }
+        if (index > 0) {
+            const left = rdp(pts.slice(0, index + 1), sqTol);
+            const right = rdp(pts.slice(index), sqTol);
+            return left.slice(0, left.length - 1).concat(right);
+        }
+        return [pts[0], pts[pts.length - 1]];
+    }
+    return rdp(points, tolerance * tolerance);
+}
+
 function extractLineArtSketchFromCanvas(canvas) {
     if (!canvas || !sketchCanvas || !sketchCtx) return;
     const W = canvas.width;
@@ -4881,91 +4965,150 @@ function extractLineArtSketchFromCanvas(canvas) {
     const ppi = RECTIFIED_PPI;
     const mmPerPx = 25.4 / ppi;
 
-    // White Paper Background Subtraction & Object Silhouette Extraction
-    const sampleScale = 0.5;
-    const sW = Math.round(W * sampleScale);
-    const sH = Math.round(H * sampleScale);
+    // Step 1: Adaptive Paper Background Sampling from 4 Corners
+    // Since the object is placed in the center, the 4 corners of the rectified canvas
+    // are guaranteed to be the bare paper background under the current lighting.
+    const ctx = canvas.getContext('2d');
+    const cornerW = Math.max(10, Math.round(W * 0.08));
+    const cornerH = Math.max(10, Math.round(H * 0.08));
 
-    const offCanvas = document.createElement('canvas');
-    offCanvas.width = sW;
-    offCanvas.height = sH;
-    const offCtx = offCanvas.getContext('2d');
-    offCtx.drawImage(canvas, 0, 0, sW, sH);
+    const samplePatches = [
+        ctx.getImageData(Math.round(W * 0.03), Math.round(H * 0.03), cornerW, cornerH).data,
+        ctx.getImageData(W - cornerW - Math.round(W * 0.03), Math.round(H * 0.03), cornerW, cornerH).data,
+        ctx.getImageData(Math.round(W * 0.03), H - cornerH - Math.round(H * 0.03), cornerW, cornerH).data,
+        ctx.getImageData(W - cornerW - Math.round(W * 0.03), H - cornerH - Math.round(H * 0.03), cornerW, cornerH).data
+    ];
 
-    const imgData = offCtx.getImageData(0, 0, sW, sH);
-    const data = imgData.data;
+    let bgR = 0, bgG = 0, bgB = 0, bgCount = 0;
+    samplePatches.forEach(pData => {
+        for (let i = 0; i < pData.length; i += 16) {
+            bgR += pData[i];
+            bgG += pData[i + 1];
+            bgB += pData[i + 2];
+            bgCount++;
+        }
+    });
 
-    // Margin to avoid outer paper boundary edges & desk artifacts
-    const mX = Math.round(sW * 0.035);
-    const mY = Math.round(sH * 0.035);
+    bgR = bgCount > 0 ? bgR / bgCount : 200;
+    bgG = bgCount > 0 ? bgG / bgCount : 200;
+    bgB = bgCount > 0 ? bgB / bgCount : 200;
 
-    let minX = sW, maxX = 0, minY = sH, maxY = 0;
-    let objectPixelCount = 0;
+    // Step 2: Downsample rectified canvas for fast contour extraction
+    const gridW = 240;
+    const gridH = Math.round(240 * (H / W));
+    const gridCanvas = document.createElement('canvas');
+    gridCanvas.width = gridW;
+    gridCanvas.height = gridH;
+    const gCtx = gridCanvas.getContext('2d');
+    gCtx.drawImage(canvas, 0, 0, gridW, gridH);
 
-    for (let y = mY; y < sH - mY; y++) {
-        for (let x = mX; x < sW - mX; x++) {
-            const idx = (y * sW + x) * 4;
-            const r = data[idx];
-            const g = data[idx + 1];
-            const b = data[idx + 2];
+    const gData = gCtx.getImageData(0, 0, gridW, gridH).data;
+    const mask = new Uint8Array(gridW * gridH);
 
-            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const marginX = Math.round(gridW * 0.035);
+    const marginY = Math.round(gridH * 0.035);
+
+    let minX = gridW, maxX = 0, minY = gridH, maxY = 0;
+    let objCount = 0;
+
+    for (let gy = marginY; gy < gridH - marginY; gy++) {
+        for (let gx = marginX; gx < gridW - marginX; gx++) {
+            const idx = (gy * gridW + gx) * 4;
+            const r = gData[idx];
+            const g = gData[idx + 1];
+            const b = gData[idx + 2];
+
+            // Color distance from actual sampled paper background
+            const dR = r - bgR;
+            const dG = g - bgG;
+            const dB = b - bgB;
+            const colorDist = Math.sqrt(dR * dR + dG * dG + dB * dB);
+
             const maxC = Math.max(r, g, b);
             const minC = Math.min(r, g, b);
             const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
 
-            // Background white paper check:
-            // High luminance and low saturation.
-            // Any physical object is either darker (lum < 190) OR color-saturated (sat > 0.25).
-            const isPaperBackground = (lum > 195 && sat < 0.22) || (lum > 218);
-
-            if (!isPaperBackground) {
-                objectPixelCount++;
-                if (x < minX) minX = x;
-                if (x > maxX) maxX = x;
-                if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
+            // Physical object differs significantly from paper color or has saturation (blue SSD, orange ring)
+            if (colorDist > 28 || (sat > 0.20 && colorDist > 16)) {
+                mask[gy * gridW + gx] = 1;
+                objCount++;
+                if (gx < minX) minX = gx;
+                if (gx > maxX) maxX = gx;
+                if (gy < minY) minY = gy;
+                if (gy > maxY) maxY = gy;
             }
         }
     }
 
-    let objRect = null;
+    const scaleX = W / gridW;
+    const scaleY = H / gridH;
+
     let detectedLength_mm = 96.0;
     let detectedWidth_mm = 52.0;
     let detectedRadius_mm = 8.0;
+    let outerPolygon = [];
 
-    // Threshold: object must occupy at least ~0.8% of paper area to be recognized
-    const minObjectPixels = Math.round(sW * sH * 0.008);
-    if (objectPixelCount > minObjectPixels && minX < maxX && minY < maxY) {
-        const invScale = 1 / sampleScale;
-        const padPx = 4;
-        const fMinX = Math.max(0, Math.round(minX * invScale) - padPx);
-        const fMaxX = Math.min(W, Math.round(maxX * invScale) + padPx);
-        const fMinY = Math.max(0, Math.round(minY * invScale) - padPx);
-        const fMaxY = Math.min(H, Math.round(maxY * invScale) + padPx);
+    // Check if an object was isolated (> 80 sample pixels)
+    if (objCount > 80 && minX < maxX && minY < maxY) {
+        const rawOutline = [];
 
-        const objW_px = fMaxX - fMinX;
-        const objH_px = fMaxY - fMinY;
+        // Top edge
+        for (let x = minX; x <= maxX; x += 3) {
+            for (let y = minY; y <= maxY; y++) {
+                if (mask[y * gridW + x]) {
+                    rawOutline.push([x * scaleX, y * scaleY]);
+                    break;
+                }
+            }
+        }
 
-        detectedLength_mm = Math.round((Math.max(objW_px, objH_px) * mmPerPx) * 10) / 10;
-        detectedWidth_mm = Math.round((Math.min(objW_px, objH_px) * mmPerPx) * 10) / 10;
+        // Right edge
+        for (let y = minY; y <= maxY; y += 3) {
+            for (let x = maxX; x >= minX; x--) {
+                if (mask[y * gridW + x]) {
+                    rawOutline.push([x * scaleX, y * scaleY]);
+                    break;
+                }
+            }
+        }
+
+        // Bottom edge
+        for (let x = maxX; x >= minX; x -= 3) {
+            for (let y = maxY; y >= minY; y--) {
+                if (mask[y * gridW + x]) {
+                    rawOutline.push([x * scaleX, y * scaleY]);
+                    break;
+                }
+            }
+        }
+
+        // Left edge
+        for (let y = maxY; y >= minY; y -= 3) {
+            for (let x = minX; x <= maxX; x++) {
+                if (mask[y * gridW + x]) {
+                    rawOutline.push([x * scaleX, y * scaleY]);
+                    break;
+                }
+            }
+        }
+
+        outerPolygon = simplifyPolygon(rawOutline, 4.0);
+
+        const realW_px = (maxX - minX) * scaleX;
+        const realH_px = (maxY - minY) * scaleY;
+        detectedLength_mm = Math.round((Math.max(realW_px, realH_px) * mmPerPx) * 10) / 10;
+        detectedWidth_mm = Math.round((Math.min(realW_px, realH_px) * mmPerPx) * 10) / 10;
         detectedRadius_mm = Math.min(8.0, Math.round((detectedWidth_mm * 0.15) * 10) / 10);
 
-        objRect = { x0: fMinX, y0: fMinY, x1: fMaxX, y1: fMaxY };
-        showNotification(`✓ ISOLATED OBJECT FROM WHITE PAPER (${detectedLength_mm}mm × ${detectedWidth_mm}mm)`);
+        showNotification(`✓ ISOLATED OBJECT: ${detectedLength_mm}mm × ${detectedWidth_mm}mm`);
     } else {
-        // Fallback default box centered on sheet (e.g. SanDisk SSD template)
-        const defW_px = Math.round(52.0 / mmPerPx);
-        const defH_px = Math.round(96.0 / mmPerPx);
-        const cX = Math.round(W / 2);
-        const cY = Math.round(H / 2);
-
-        objRect = {
-            x0: cX - Math.round(defW_px / 2),
-            y0: cY - Math.round(defH_px / 2),
-            x1: cX + Math.round(defW_px / 2),
-            y1: cY + Math.round(defH_px / 2)
-        };
+        const cX = W / 2, cY = H / 2;
+        const bW = (96.0 / mmPerPx) / 2;
+        const bH = (52.0 / mmPerPx) / 2;
+        outerPolygon = [
+            [cX - bW, cY - bH], [cX + bW, cY - bH],
+            [cX + bW, cY + bH], [cX - bW, cY + bH]
+        ];
         showNotification("NO HIGH-CONTRAST OBJECT FOUND // PLACED DEFAULT SAN-DISK TEMPLATE");
     }
 
@@ -4973,23 +5116,17 @@ function extractLineArtSketchFromCanvas(canvas) {
     currentSketchVector.parameters.case_width = detectedWidth_mm;
     currentSketchVector.parameters.corner_radius = detectedRadius_mm;
     currentSketchVector.parameters.case_thickness = 8.8;
-
-    const r_px = detectedRadius_mm / mmPerPx;
-    const { x0, y0, x1, y1 } = objRect;
-
-    currentSketchVector.outer = [
-        [x0 + r_px, y0], [x1 - r_px, y0],
-        [x1, y0 + r_px], [x1, y1 - r_px],
-        [x1 - r_px, y1], [x0 + r_px, y1],
-        [x0, y1 - r_px], [x0, y0 + r_px]
-    ];
+    currentSketchVector.outer = outerPolygon;
 
     // SanDisk SSD complex carabiner notch profile
     // Positioned relative to the detected object's top-right corner
+    const fX1 = maxX * scaleX;
+    const fY0 = minY * scaleY;
     const notchW_px = 14 * (ppi / 25.4);
     const notchH_px = 16 * (ppi / 25.4);
-    const n_top_x = x1 - (r_px * 0.7);
-    const n_top_y = y0 + (r_px * 0.3);
+    const r_px = detectedRadius_mm / mmPerPx;
+    const n_top_x = fX1 - (r_px * 0.8);
+    const n_top_y = fY0 + (r_px * 0.3);
 
     currentSketchVector.complexNotch = [
         [n_top_x - notchW_px * 0.9, n_top_y + notchH_px * 0.1],
@@ -5063,13 +5200,16 @@ function renderSketchOverlay() {
     ctx.font = 'bold 11px monospace';
 
     const p = currentSketchVector.parameters;
-    if (out && out.length >= 5) {
-        const oX0 = out[0][0];
-        const oY0 = out[0][1];
-        const oX1 = out[2][0];
-        const oY1 = out[4][1];
-        ctx.fillText(`L: ${p.case_length.toFixed(1)}mm`, (oX0 + oX1) / 2 - 30, Math.min(H - 8, oY1 + 18));
-        ctx.fillText(`W: ${p.case_width.toFixed(1)}mm`, Math.max(8, oX0 - 45), (oY0 + oY1) / 2);
+    if (out && out.length >= 3) {
+        let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity;
+        for (let pt of out) {
+            if (pt[0] < bMinX) bMinX = pt[0];
+            if (pt[0] > bMaxX) bMaxX = pt[0];
+            if (pt[1] < bMinY) bMinY = pt[1];
+            if (pt[1] > bMaxY) bMaxY = pt[1];
+        }
+        ctx.fillText(`L: ${p.case_length.toFixed(1)}mm`, (bMinX + bMaxX) / 2 - 30, Math.min(H - 8, bMaxY + 22));
+        ctx.fillText(`W: ${p.case_width.toFixed(1)}mm`, Math.max(8, bMinX - 60), (bMinY + bMaxY) / 2);
     } else {
         ctx.fillText(`L: ${p.case_length.toFixed(1)}mm`, W / 2 - 30, H - 8);
         ctx.fillText(`W: ${p.case_width.toFixed(1)}mm`, 8, H / 2);
