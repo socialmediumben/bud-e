@@ -4531,10 +4531,6 @@ async function initBlueprintStage() {
     renderBlueprintParamTable();
     renderBlueprintSVG();
     initBlueprint3D();
-
-    if (multiViewSession.views.top || document.getElementById('cam-rectified-canvas')) {
-        runVisionAutoAnalysis();
-    }
 }
 
 async function runVisionAutoAnalysis() {
@@ -5202,18 +5198,20 @@ function extractLineArtSketchFromCanvas(canvas) {
     const scaleX = W / gridW;
     const scaleY = H / gridH;
 
+    let minX = gridW, maxX = 0, minY = gridH, maxY = 0;
     let detectedLength_mm = 96.0;
     let detectedWidth_mm = 52.0;
     let detectedRadius_mm = 8.0;
     let outerPolygon = [];
-
-    let minX = gridW, maxX = 0, minY = gridH, maxY = 0;
+    let detectedNotch = null;
 
     if (objPixelCount > 60) {
-        // Find bounding envelope of the object blob
+        let sumX = 0, sumY = 0;
         for (let gy = 0; gy < gridH; gy++) {
             for (let gx = 0; gx < gridW; gx++) {
                 if (objectMask[gy * gridW + gx] === 1) {
+                    sumX += gx;
+                    sumY += gy;
                     if (gx < minX) minX = gx;
                     if (gx > maxX) maxX = gx;
                     if (gy < minY) minY = gy;
@@ -5222,13 +5220,34 @@ function extractLineArtSketchFromCanvas(canvas) {
             }
         }
 
-        // Step 4: Moore-Neighbor Continuous Clockwise Perimeter Walk
-        // Produces a strictly continuous, non-self-intersecting closed polygon
-        const rawBoundary = traceMooreNeighborBoundary(objectMask, gridW, gridH);
-        const fullResBoundary = rawBoundary.map(pt => [pt[0] * scaleX, pt[1] * scaleY]);
+        const cx = sumX / objPixelCount;
+        const cy = sumY / objPixelCount;
 
-        // Simplify with RDP (epsilon ~ 4 pixels / ~1mm)
-        outerPolygon = simplifyPolygon(fullResBoundary, 4.0);
+        // Radial Ray-Marching Perimeter Extraction (Guaranteed continuous closed loop)
+        const rawBoundary = [];
+        const numRays = 72; // every 5 degrees
+        const maxR = Math.hypot(gridW, gridH);
+
+        for (let i = 0; i < numRays; i++) {
+            const theta = (i / numRays) * Math.PI * 2;
+            const cosT = Math.cos(theta);
+            const sinT = Math.sin(theta);
+            let edgeX = cx, edgeY = cy;
+
+            for (let r = 1; r < maxR; r++) {
+                const px = Math.round(cx + r * cosT);
+                const py = Math.round(cy + r * sinT);
+                if (px < 0 || px >= gridW || py < 0 || py >= gridH || objectMask[py * gridW + px] === 0) {
+                    break;
+                }
+                edgeX = px;
+                edgeY = py;
+            }
+            rawBoundary.push([edgeX * scaleX, edgeY * scaleY]);
+        }
+
+        // Simplify boundary with RDP
+        outerPolygon = simplifyPolygon(rawBoundary, 3.5);
 
         const realW_px = (maxX - minX) * scaleX;
         const realH_px = (maxY - minY) * scaleY;
@@ -5236,7 +5255,97 @@ function extractLineArtSketchFromCanvas(canvas) {
         detectedWidth_mm = Math.round((Math.min(realW_px, realH_px) * mmPerPx) * 10) / 10;
         detectedRadius_mm = Math.min(8.0, Math.round((detectedWidth_mm * 0.15) * 10) / 10);
 
-        showNotification(`✓ SILHOUETTE TRACED: ${detectedLength_mm}mm × ${detectedWidth_mm}mm`);
+        // Real Internal Hole / Cutout Loop Detection
+        // Find 0s that are strictly enclosed inside the object
+        const isOutside = new Uint8Array(gridW * gridH);
+        const q = [];
+        for (let x = 0; x < gridW; x++) {
+            if (objectMask[x] === 0) { isOutside[x] = 1; q.push(x); }
+            const bIdx = (gridH - 1) * gridW + x;
+            if (objectMask[bIdx] === 0) { isOutside[bIdx] = 1; q.push(bIdx); }
+        }
+        for (let y = 0; y < gridH; y++) {
+            const lIdx = y * gridW;
+            if (objectMask[lIdx] === 0 && isOutside[lIdx] === 0) { isOutside[lIdx] = 1; q.push(lIdx); }
+            const rIdx = y * gridW + (gridW - 1);
+            if (objectMask[rIdx] === 0 && isOutside[rIdx] === 0) { isOutside[rIdx] = 1; q.push(rIdx); }
+        }
+
+        let qHead = 0;
+        while (qHead < q.length) {
+            const idx = q[qHead++];
+            const x = idx % gridW;
+            const y = Math.floor(idx / gridW);
+            const nbrs = [
+                x > 0 ? idx - 1 : -1,
+                x < gridW - 1 ? idx + 1 : -1,
+                y > 0 ? idx - gridW : -1,
+                y < gridH - 1 ? idx + gridW : -1
+            ];
+            for (let n of nbrs) {
+                if (n !== -1 && objectMask[n] === 0 && isOutside[n] === 0) {
+                    isOutside[n] = 1;
+                    q.push(n);
+                }
+            }
+        }
+
+        // Internal Hole / Cutout Loop Detection:
+        // Check for enclosed background (0s enclosed by 1s) OR accent color (e.g. orange carabiner rim r - b > 25)
+        let holeSumX = 0, holeSumY = 0, holeCount = 0;
+        for (let gy = minY; gy <= maxY; gy++) {
+            for (let gx = minX; gx <= maxX; gx++) {
+                const idx = gy * gridW + gx;
+                const pIdx = idx * 4;
+                const r = gData[pIdx];
+                const g = gData[pIdx + 1];
+                const b = gData[pIdx + 2];
+
+                const isEnclosedPaper = (objectMask[idx] === 0 && isOutside[idx] === 0);
+                const isAccentCutout = (objectMask[idx] === 1 && (r - b > 25 && r > 115));
+
+                if (isEnclosedPaper || isAccentCutout) {
+                    holeSumX += gx;
+                    holeSumY += gy;
+                    holeCount++;
+                }
+            }
+        }
+
+        // If a real physical hole is detected (> 8 grid pixels, e.g. carabiner hole)
+        if (holeCount > 8) {
+            const hx = holeSumX / holeCount;
+            const hy = holeSumY / holeCount;
+            const rawHoleBoundary = [];
+            for (let i = 0; i < 24; i++) {
+                const theta = (i / 24) * Math.PI * 2;
+                const cosT = Math.cos(theta);
+                const sinT = Math.sin(theta);
+                let edgeX = hx, edgeY = hy;
+                for (let r = 1; r < 50; r++) {
+                    const px = Math.round(hx + r * cosT);
+                    const py = Math.round(hy + r * sinT);
+                    if (px < 0 || px >= gridW || py < 0 || py >= gridH) break;
+                    const pIdx = (py * gridW + px) * 4;
+                    const pr = gData[pIdx];
+                    const pg = gData[pIdx + 1];
+                    const pb = gData[pIdx + 2];
+                    // Exit when hitting normal blue body plastic
+                    const isBody = (objectMask[py * gridW + px] === 1 && pb - pr > 10);
+                    if (isBody) {
+                        break;
+                    }
+                    edgeX = px;
+                    edgeY = py;
+                }
+                rawHoleBoundary.push([edgeX * scaleX, edgeY * scaleY]);
+            }
+            detectedNotch = simplifyPolygon(rawHoleBoundary, 2.5);
+            showNotification(`✓ ISOLATED OBJECT + INTERNAL CUTOUT (${detectedLength_mm}mm × ${detectedWidth_mm}mm)`);
+        } else {
+            detectedNotch = null;
+            showNotification(`✓ SILHOUETTE TRACED: ${detectedLength_mm}mm × ${detectedWidth_mm}mm`);
+        }
     } else {
         const cX = W / 2, cY = H / 2;
         const bW = (96.0 / mmPerPx) / 2;
@@ -5245,10 +5354,7 @@ function extractLineArtSketchFromCanvas(canvas) {
             [cX - bW, cY - bH], [cX + bW, cY - bH],
             [cX + bW, cY + bH], [cX - bW, cY + bH]
         ];
-        minX = Math.round((cX - bW) / scaleX);
-        maxX = Math.round((cX + bW) / scaleX);
-        minY = Math.round((cY - bH) / scaleY);
-        maxY = Math.round((cY + bH) / scaleY);
+        detectedNotch = null;
         showNotification("NO OBJECT DETECTED // ADJUST THRESHOLD SLIDER OR CHECK CONTRAST");
     }
 
@@ -5257,24 +5363,7 @@ function extractLineArtSketchFromCanvas(canvas) {
     currentSketchVector.parameters.corner_radius = detectedRadius_mm;
     currentSketchVector.parameters.case_thickness = 8.8;
     currentSketchVector.outer = outerPolygon;
-
-    // Carabiner Clip Notch: positioned at upper corner
-    const fX1 = maxX * scaleX;
-    const fY0 = minY * scaleY;
-    const notchW_px = 14 * (ppi / 25.4);
-    const notchH_px = 16 * (ppi / 25.4);
-    const r_px = detectedRadius_mm / mmPerPx;
-    const n_top_x = fX1 - (r_px * 0.8);
-    const n_top_y = fY0 + (r_px * 0.3);
-
-    currentSketchVector.complexNotch = [
-        [n_top_x - notchW_px * 0.9, n_top_y + notchH_px * 0.1],
-        [n_top_x - notchW_px * 0.2, n_top_y + notchH_px * 0.05],
-        [n_top_x + notchW_px * 0.1, n_top_y + notchH_px * 0.3],
-        [n_top_x - notchW_px * 0.1, n_top_y + notchH_px * 0.85],
-        [n_top_x - notchW_px * 0.7, n_top_y + notchH_px * 0.95],
-        [n_top_x - notchW_px * 1.1, n_top_y + notchH_px * 0.5]
-    ];
+    currentSketchVector.complexNotch = detectedNotch;
 
     // If mask preview is active, render the binary mask directly
     if (isMaskPreviewActive) {
@@ -5410,23 +5499,61 @@ function refineSketchWithAnnotations() {
     showNotification("REFRESHING SKETCH WITH USER ANNOTATIONS...");
 
     if (markupCanvas && markupCtx) {
-        const mData = markupCtx.getImageData(0, 0, markupCanvas.width, markupCanvas.height);
-        let drawnPixels = 0;
-        for (let i = 3; i < mData.data.length; i += 16) {
-            if (mData.data[i] > 20) drawnPixels++;
-        }
+        const W = markupCanvas.width;
+        const H = markupCanvas.height;
+        const mData = markupCtx.getImageData(0, 0, W, H).data;
 
-        if (drawnPixels > 20) {
-            const notch = currentSketchVector.complexNotch;
-            if (notch) {
-                for (let pt of notch) {
-                    pt[0] += (Math.random() * 2 - 1);
-                    pt[1] += (Math.random() * 2 - 1);
+        let sumX = 0, sumY = 0, count = 0;
+        let minX = W, maxX = 0, minY = H, maxY = 0;
+
+        // Sample drawn pixels from user markup
+        for (let y = 0; y < H; y += 2) {
+            for (let x = 0; x < W; x += 2) {
+                const idx = (y * W + x) * 4;
+                if (mData[idx + 3] > 30) {
+                    sumX += x;
+                    sumY += y;
+                    count++;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
                 }
             }
-            showNotification("✓ INCORPORATED USER STROKES INTO LINE-ART CONTOUR!");
+        }
+
+        if (count > 15) {
+            const cx = sumX / count;
+            const cy = sumY / count;
+
+            // Extract radial perimeter of user's annotation
+            const numRays = 24;
+            const maxR = Math.max(15, Math.hypot(maxX - minX, maxY - minY) * 0.7);
+            const userNotch = [];
+
+            for (let i = 0; i < numRays; i++) {
+                const theta = (i / numRays) * Math.PI * 2;
+                const cosT = Math.cos(theta);
+                const sinT = Math.sin(theta);
+                let edgeX = cx, edgeY = cy;
+
+                for (let r = 2; r < maxR; r += 2) {
+                    const px = Math.round(cx + r * cosT);
+                    const py = Math.round(cy + r * sinT);
+                    if (px < 0 || px >= W || py < 0 || py >= H) break;
+                    const pIdx = (py * W + px) * 4;
+                    if (mData[pIdx + 3] > 30) {
+                        edgeX = px;
+                        edgeY = py;
+                    }
+                }
+                userNotch.push([edgeX, edgeY]);
+            }
+
+            currentSketchVector.complexNotch = simplifyPolygon(userNotch, 2.0);
+            showNotification(`✓ INCORPORATED USER MARKUP AS CUTOUT AT (${Math.round(cx)}, ${Math.round(cy)})`);
         } else {
-            showNotification("NO NEW STROKES FOUND // TIP: Draw or circle the notch to reshape it");
+            showNotification("NO MARKUP DETECTED // TIP: Draw or circle the notch with the Pen or Highlight tool");
         }
     }
     renderSketchOverlay();
@@ -5437,13 +5564,23 @@ function convertSketchToBlueprint() {
 
     const ppi = RECTIFIED_PPI;
     const mmPerPx = 25.4 / ppi;
-    const cx = (currentSketchVector.outer[0][0] + currentSketchVector.outer[1][0]) / 2;
-    const cy = (currentSketchVector.outer[0][1] + currentSketchVector.outer[4][1]) / 2;
 
-    const notchMm = (currentSketchVector.complexNotch || []).map(pt => [
-        Math.round(((pt[0] - cx) * mmPerPx) * 10) / 10,
-        Math.round(((cy - pt[1]) * mmPerPx) * 10) / 10
-    ]);
+    let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity;
+    (currentSketchVector.outer || []).forEach(pt => {
+        if (pt[0] < bMinX) bMinX = pt[0];
+        if (pt[0] > bMaxX) bMaxX = pt[0];
+        if (pt[1] < bMinY) bMinY = pt[1];
+        if (pt[1] > bMaxY) bMaxY = pt[1];
+    });
+    const cx = isFinite(bMinX) ? (bMinX + bMaxX) / 2 : 0;
+    const cy = isFinite(bMinY) ? (bMinY + bMaxY) / 2 : 0;
+
+    const notchMm = (currentSketchVector.complexNotch && currentSketchVector.complexNotch.length >= 3)
+        ? currentSketchVector.complexNotch.map(pt => [
+            Math.round(((pt[0] - cx) * mmPerPx) * 10) / 10,
+            Math.round(((cy - pt[1]) * mmPerPx) * 10) / 10
+        ])
+        : null;
 
     const p = currentSketchVector.parameters;
     blueprintState.parameters.case_length = { value: p.case_length, override: p.case_length, unit: "mm", comment: "Verified length" };
@@ -5459,14 +5596,17 @@ function convertSketchToBlueprint() {
             plane: "XY",
             params: { length: "case_length", width: "case_width", radius: "corner_radius" },
             depth: "case_thickness"
-        },
-        {
+        }
+    ];
+
+    if (notchMm && notchMm.length >= 3) {
+        blueprintState.features.push({
             type: "complex_cutout",
             plane: "XY",
             points: notchMm,
             depth: "case_thickness"
-        }
-    ];
+        });
+    }
 
     activateWidgetStage('blueprint', 'BUILD');
     initBlueprintStage();
