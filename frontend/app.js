@@ -1188,7 +1188,7 @@ async function captureViewport() {
 // ==========================================================================
 
 const DEFAULT_WORKSPACE_CONFIG = {
-    version: "1.5.0",
+    version: "1.5.1",
     activeModule: "build",
     lastActiveWidgets: {
         "build": "cad",
@@ -1201,7 +1201,7 @@ const DEFAULT_WORKSPACE_CONFIG = {
             id: "build",
             name: "BUILD",
             icon: "📐",
-            widgets: ["cad", "calc", "viewport", "cam"]
+            widgets: ["cad", "blueprint", "calc", "viewport", "cam"]
         },
         {
             id: "notes",
@@ -1224,6 +1224,7 @@ const DEFAULT_WORKSPACE_CONFIG = {
     ],
     widgetRegistry: {
         "cad": { name: "CAD", icon: "📐", stageId: "stage-cad" },
+        "blueprint": { name: "BLUEPRINT", icon: "📋", stageId: "stage-blueprint" },
         "calc": { name: "CALC", icon: "🧮", stageId: "stage-calc" },
         "viewport": { name: "3D VIEW", icon: "📸", stageId: "stage-viewport" },
         "cam": { name: "DESK CAM", icon: "📹", stageId: "stage-camera" },
@@ -1246,14 +1247,19 @@ function loadWorkspaceConfig() {
         const stored = localStorage.getItem('bude_workspace_config');
         if (stored) {
             const parsed = JSON.parse(stored);
-            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0" || parsed.version === "1.4.2" || parsed.version === "1.5.0") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
+            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0" || parsed.version === "1.4.2" || parsed.version === "1.5.0" || parsed.version === "1.5.1") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
                 workspaceConfig = parsed;
-                workspaceConfig.version = "1.5.0";
+                workspaceConfig.version = "1.5.1";
                 workspaceConfig.widgetRegistry = { ...DEFAULT_WORKSPACE_CONFIG.widgetRegistry, ...(workspaceConfig.widgetRegistry || {}) };
                 // Ensure deckinput is included in buttons module
                 const btnMod = workspaceConfig.modules.find(m => m.id === 'buttons');
                 if (btnMod && !btnMod.widgets.includes('deckinput')) {
                     btnMod.widgets.splice(1, 0, 'deckinput');
+                }
+                // Ensure blueprint is included in build module
+                const buildMod = workspaceConfig.modules.find(m => m.id === 'build');
+                if (buildMod && !buildMod.widgets.includes('blueprint')) {
+                    buildMod.widgets.splice(1, 0, 'blueprint');
                 }
                 return;
             }
@@ -1398,6 +1404,8 @@ function activateWidgetStage(widgetId, moduleName) {
     // 3. Stage-specific activations
     if (widgetId === 'notepad') {
         setTimeout(resizeStylusCanvas, 60);
+    } else if (widgetId === 'blueprint') {
+        initBlueprintStage();
     } else if (widgetId === 'viewport') {
         refreshViewportView();
     } else if (widgetId === 'cad') {
@@ -1657,37 +1665,50 @@ function testStageVoicePreview() {
 }
 
 // --- ANTIGRAVITY LAUNCHER & HANDOFF ENGINE ---
-const BUD_E_HANDOFF_INSTRUCTIONS = `# BUD-E WORKSHOP ASSISTANT // ANTIGRAVITY SESSION HANDOFF
+let BUD_E_HANDOFF_INSTRUCTIONS = `# BUD-E WORKSHOP ASSISTANT // ANTIGRAVITY MASTER SETUP & PROTOCOL
+**System Version:** v1.5.0  
+**Target Environment:** Windows 10/11 Desktop & Touch Deck  
+**Primary CAD Engine:** Autodesk Fusion 360 (Live Socket 127.0.0.1:49152)  
+**Hardware Bridges:** Bambu Lab 3MF, xTool P2S Laser, NexiGo Overhead Desk Vision  
 
-## Project Overview
-You are working with the user on "Bud-E" (pronounced Buddy), an AI workshop assistant and hardware touch deck tailored for parametric CAD (Autodesk Fusion 360), digital fabrication (Bambu Lab 3D printers, xTool P2S laser cutters), and shop utilities.
+## 1. Persona & Operational Directives
+You are Bud-E (pronounced Buddy), an expert cybernetic workshop co-pilot and precision mechanical CAD/CAM engineer. You design, measure, and fabricate physical objects using Autodesk Fusion 360, 3D printers (Bambu Lab), and laser cutters (xTool).
 
-## Local Architecture & Live Bridges
+### Golden Rule: Precision Engineering Over Generic Code
+- Never generate generic placeholder geometry when physical data is available.
+- Never collapse contoured objects into simple bounding rectangles.
+- Every model generated in Fusion 360 must be truly parametric, constrained, and adjustable from Bud-E touch deck sliders.
+
+## 2. Core Directives for Vision-to-CAD
+1. The "No Bounding Box Trap": Inspect the 1-inch cutting mat grid (1 square = 25.4 mm). Extract true corner fillet radii, perimeter tapers, draft angles, port cutouts (USB-C, switches), and fastener holes. Model asymmetric features faithfully.
+2. Truly Parametric Sketches: In Fusion 360, userParameters.add() does not constrain sketches. You MUST instantiate SketchDimension objects and bind dim.parameter.expression = "param_name".
+3. Fusion Unit Standard: Fusion's internal database standard is CENTIMETERS (cm). Parameter expressions use "mm" or "in" strings, but direct Point3D coordinates must be divided by 10 (10 mm = 1.0 cm).
+4. 6-Sided Cube Mapping: Map multi-view photos to standard orthographic faces: TOP (XY ground), FRONT (XZ width/height), BACK (inverted XZ), LEFT/RIGHT (YZ depth/height), BOTTOM (underside XY for foot recesses and screw countersinks).
+
+## 3. Intermediate Blueprint Specification Protocol
+Before generating solid 3D geometry, provide an intermediate Blueprint Spec:
+- Object identification and purpose.
+- Parametric spec table (Parameter Name, Value mm, Tolerance, Feature).
+- Orthographic face breakdown.
+- Caliper verification checkpoints for user review.
+
+## 4. Live System Architecture & Bridges
 - Touch Deck Web HUD: http://127.0.0.1:8080
-- Autodesk Fusion 360 Socket Server: 127.0.0.1:49152
-- Backend Server: C:\\Users\\Ben Personal\\.gemini\\antigravity\\scratch\\bud-e\\services\\backend\\server.py
-- Active CAD Model: Parametric desk setup with 11 user parameters:
-  * desk_width (150 cm), desk_depth (60 cm), desk_thickness (2 cm)
-  * tv_width (96 cm), tv_height (55 cm), tv_thickness (3 cm), tv_elevation (7.5 cm), tv_back_distance (15.6 cm)
-  * touchscreen_length (32.7 cm), touchscreen_width (12 cm), test (10 mm)
-- Workspace Coordinates: Desk tabletop lies horizontally on XY plane, TV monitor stands vertically on XZ/YZ plane. Preferred camera preset: IsoTopRightViewOrientation.
+- Autodesk Fusion 360 Socket Server: 127.0.0.1:49152 (Actions: ping, get_all_parameters, set_parameter, execute_script, capture_viewport, export_3mf, run_macro)
+- Local Python: Embedded Autodesk Fusion Python interpreter`;
 
-## Touch Deck Apps & Controls (http://127.0.0.1:8080)
-1. [📐 CAD]: Live parametric sliders synced directly with Fusion 360, 1-tap Bambu 3MF export & xTool dispatch.
-2. [🧮 CALC]: Keypad, fraction conversions (1/16" to 3/4"), metric/imperial switching, tap drill sizes (M2-M5), and "Send CAD" button to push calculated dimensions into Fusion parameters.
-3. [📝 NOTES]: Dual-mode drafting pad with stylus sketching canvas and text scratchpad.
-4. [🎵 MEDIA]: Windows SMTC Spotify player controller (Play/Pause, Track Skip, Volume) with live track info.
-5. [🤖 ASSISTANT]: Antigravity launcher & session handoff context.
-6. [📋 CLIP]: Windows clipboard history with 1-tap paste.
-7. [📸 3D VIEW]: Real-time Fusion 360 viewport snapshot viewer with camera orientation buttons (Isometric, Top, Front, Fit).
-
-## Design & Assistant Guidelines
-- Always prioritize parametric modeling in Fusion 360 so values can be adjusted from the HUD sliders.
-- Explicitly display parameter names, values, and units when creating or updating models.
-- Keep conversational responses concise, clear, and direct.`;
-
-function initHandoffPreview() {
+async function initHandoffPreview() {
     const el = document.getElementById('handoff-preview-text');
+    try {
+        const res = await fetch(`${API_BASE}/setup-instructions`);
+        const data = await res.json();
+        if (data && data.status === 'ok' && data.instructions) {
+            BUD_E_HANDOFF_INSTRUCTIONS = data.instructions;
+            console.log("[BUD-E HUD] Loaded live ANTIGRAVITY_SETUP.md from backend.");
+        }
+    } catch (e) {
+        console.warn("[BUD-E HUD] Could not fetch live ANTIGRAVITY_SETUP.md, using built-in standard:", e);
+    }
     if (el) {
         el.innerText = BUD_E_HANDOFF_INSTRUCTIONS;
     }
@@ -3052,6 +3073,9 @@ function snapAndRectifyDeskCam() {
     initMarkupCanvas(rectifiedSize, rectifiedSize);
     initCropBox(rectifiedSize, rectifiedSize);
 
+    // Save into active multi-view face
+    saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
+
     showNotification("IMAGE RECTIFIED // READY FOR CROP & MARKUP (ESC / R TO RETAKE)");
 }
 
@@ -3307,6 +3331,7 @@ function applyCrop() {
     initMarkupCanvas(cropBox.w, cropBox.h);
     toggleCropMode();
     initCropBox(cropBox.w, cropBox.h);
+    saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
     showNotification(`CROPPED: ${(cropBox.w / RECTIFIED_PPI).toFixed(2)}" × ${(cropBox.h / RECTIFIED_PPI).toFixed(2)}"`);
 }
 
@@ -3383,10 +3408,11 @@ async function copyVisionHandoff() {
     }
 
     const promptText = `Attached is the calibrated 1-inch grid orthophoto from my overhead desk camera (Scale: ${RECTIFIED_PPI} pixels = 1.0 inch, Crop area: ${inW}" × ${inH}").
-Please:
-1. Identify the physical object and its purpose.
-2. Extract all outer perimeter dimensions and internal holes/slots using the 1-inch grid scale.
-3. Generate a Python script for Autodesk Fusion 360 that creates User Parameters (length, width, hole_dia, etc.) and draws a fully dimensioned, constrained parametric sketch on the XY plane.`;
+CRITICAL DIRECTIVES:
+1. Identify the physical object, purpose, and key functional features (fillets, cutouts, asymmetric ports, mounting holes). Do NOT simplify into a generic bounding rectangle.
+2. Extract precise dimensions using the calibrated 1" grid squares (25.4 mm/in).
+3. Output an Intermediate Blueprint Specification table (Parameter Name, Value mm, Tolerance, Feature) for caliper verification.
+4. If building in Autodesk Fusion 360: Sketches MUST be truly parametric using SketchDimension objects linked to UserParameter expressions (e.g. dim.parameter.expression = "case_length"). Note Fusion's internal DB unit is cm (divide mm values by 10 for coordinates).`;
 
     // 3. Dual-Format Clipboard Item (Image + Text in one write call)
     try {
@@ -3467,10 +3493,11 @@ function copyVisionPromptOnly() {
     const inW = rectCanvas ? (rectCanvas.width / RECTIFIED_PPI).toFixed(2) : "8.00";
     const inH = rectCanvas ? (rectCanvas.height / RECTIFIED_PPI).toFixed(2) : "8.00";
     const promptText = `Attached is the calibrated 1-inch grid orthophoto from my overhead desk camera (Scale: ${RECTIFIED_PPI} pixels = 1.0 inch, Crop area: ${inW}" × ${inH}").
-Please:
-1. Identify the physical object and its purpose.
-2. Extract all outer perimeter dimensions and internal holes/slots using the 1-inch grid scale.
-3. Generate a Python script for Autodesk Fusion 360 that creates User Parameters (length, width, hole_dia, etc.) and draws a fully dimensioned, constrained parametric sketch on the XY plane.`;
+CRITICAL DIRECTIVES:
+1. Identify the physical object, purpose, and key functional features (fillets, cutouts, asymmetric ports, mounting holes). Do NOT simplify into a generic bounding rectangle.
+2. Extract precise dimensions using the calibrated 1" grid squares (25.4 mm/in).
+3. Output an Intermediate Blueprint Specification table (Parameter Name, Value mm, Tolerance, Feature) for caliper verification.
+4. If building in Autodesk Fusion 360: Sketches MUST be truly parametric using SketchDimension objects linked to UserParameter expressions (e.g. dim.parameter.expression = "case_length"). Note Fusion's internal DB unit is cm (divide mm values by 10 for coordinates).`;
     navigator.clipboard.writeText(promptText).then(() => {
         showNotification("PROMPT TEXT COPIED TO CLIPBOARD");
     });
@@ -3890,3 +3917,588 @@ function toggleDragLock() {
 }
 
 
+
+
+// ==========================================================================
+// MULTI-VIEW 6-SIDED ORTHOGRAPHIC CUBE SYSTEM (BUD-E v1.5.0)
+// ==========================================================================
+let multiViewSession = {
+    activeFace: 'top',
+    views: {
+        top: null,
+        front: null,
+        back: null,
+        left: null,
+        right: null,
+        bottom: null
+    }
+};
+
+function switchMultiViewFace(face) {
+    if (!multiViewSession.views.hasOwnProperty(face)) return;
+    multiViewSession.activeFace = face;
+
+    // Update tab styling
+    document.querySelectorAll('.mview-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.getElementById(`tab-mview-${face}`)?.classList.add('active');
+
+    const existing = multiViewSession.views[face];
+    if (existing && existing.dataUrl) {
+        // Load existing capture into rectified canvas
+        const rectCanvas = document.getElementById('cam-rectified-canvas');
+        if (rectCanvas) {
+            const img = new Image();
+            img.onload = () => {
+                rectCanvas.width = img.width;
+                rectCanvas.height = img.height;
+                const ctx = rectCanvas.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                document.getElementById('cam-feed-container').style.display = 'none';
+                document.getElementById('cam-markup-container').style.display = 'flex';
+                document.getElementById('cam-live-controls').style.display = 'none';
+                document.getElementById('cam-markup-controls').style.display = 'flex';
+                initMarkupCanvas(img.width, img.height);
+                initCropBox(img.width, img.height);
+            };
+            img.src = existing.dataUrl;
+        }
+        showNotification(`VIEWING [${face.toUpperCase()}] CAPTURE`);
+    } else {
+        // Return to live camera feed ready to snap this face
+        returnToLiveCam();
+        showNotification(`READY TO CAPTURE [${face.toUpperCase()}] VIEW ON CUTTING MAT`);
+    }
+}
+
+function saveMultiViewFaceFromCanvas(face, canvas) {
+    if (!canvas || canvas.width === 0) return;
+    const dataUrl = canvas.toDataURL('image/png');
+    const inW = (canvas.width / RECTIFIED_PPI).toFixed(2);
+    const inH = (canvas.height / RECTIFIED_PPI).toFixed(2);
+
+    multiViewSession.views[face] = {
+        dataUrl: dataUrl,
+        width: canvas.width,
+        height: canvas.height,
+        width_in: parseFloat(inW),
+        height_in: parseFloat(inH),
+        scale_ppi: RECTIFIED_PPI,
+        timestamp: Date.now()
+    };
+
+    const badge = document.getElementById(`mview-badge-${face}`);
+    const tab = document.getElementById(`tab-mview-${face}`);
+    if (badge) badge.innerText = "✓ OK";
+    if (tab) tab.classList.add('captured');
+
+    updateMultiViewCountBadge();
+    syncMultiViewSessionToBackend();
+}
+
+function clearActiveFaceCapture() {
+    const face = multiViewSession.activeFace;
+    multiViewSession.views[face] = null;
+    const badge = document.getElementById(`mview-badge-${face}`);
+    const tab = document.getElementById(`tab-mview-${face}`);
+    if (badge) badge.innerText = "EMPTY";
+    if (tab) tab.classList.remove('captured');
+    updateMultiViewCountBadge();
+    returnToLiveCam();
+    syncMultiViewSessionToBackend();
+    showNotification(`CLEARED [${face.toUpperCase()}] VIEW`);
+}
+
+function updateMultiViewCountBadge() {
+    const count = Object.values(multiViewSession.views).filter(v => v !== null).length;
+    const badge = document.getElementById('mview-count-badge');
+    if (badge) badge.innerText = `(${count}/6 CAPTURED)`;
+}
+
+async function syncMultiViewSessionToBackend() {
+    try {
+        const payload = { views: {} };
+        for (const [face, v] of Object.entries(multiViewSession.views)) {
+            if (v && v.dataUrl) {
+                payload.views[face] = {
+                    image: v.dataUrl,
+                    scale_ppi: v.scale_ppi,
+                    width_in: v.width_in,
+                    height_in: v.height_in,
+                    timestamp: v.timestamp
+                };
+            }
+        }
+        await fetch(`${API_BASE}/vision/multiview`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+    } catch(e) {
+        console.warn("[VISION] Multi-view backend sync error:", e);
+    }
+}
+
+function openBlueprintStage() {
+    activateWidgetStage('blueprint', 'BUILD');
+    initBlueprintStage();
+}
+
+// ==========================================================================
+// INTERACTIVE BLUEPRINT & SPECIFICATION ENGINE (BUD-E v1.5.0)
+// ==========================================================================
+let blueprintState = {
+    drawMode: 'all',
+    parameters: {
+        "case_length": { value: 96.0, override: 96.0, unit: "mm", comment: "Overall body length" },
+        "case_width": { value: 52.0, override: 52.0, unit: "mm", comment: "Overall body width" },
+        "case_thickness": { value: 8.8, override: 8.8, unit: "mm", comment: "Body thickness" },
+        "corner_radius": { value: 8.0, override: 8.0, unit: "mm", comment: "Corner fillet radius" },
+        "lanyard_hole_dia": { value: 9.5, override: 9.5, unit: "mm", comment: "Carabiner lanyard loop" }
+    },
+    features: [
+        {
+            type: "base_extrude",
+            profile: "rounded_rectangle",
+            plane: "XY",
+            params: { length: "case_length", width: "case_width", radius: "corner_radius" },
+            depth: "case_thickness"
+        },
+        {
+            type: "cutout_hole",
+            plane: "XY",
+            diameter: "lanyard_hole_dia",
+            offset_from: "top_right",
+            offset_x: 10.0,
+            offset_y: 10.0,
+            depth: "case_thickness"
+        }
+    ]
+};
+
+async function initBlueprintStage() {
+    renderBlueprintParamTable();
+    renderBlueprintSVG();
+    initBlueprint3D();
+
+    if (multiViewSession.views.top || document.getElementById('cam-rectified-canvas')) {
+        runVisionAutoAnalysis();
+    }
+}
+
+async function runVisionAutoAnalysis() {
+    showNotification("EXTRACTING CONTOUR FEATURES VIA OPENCV...");
+    try {
+        const res = await fetch(`${API_BASE}/vision/analyze`);
+        const data = await res.json();
+        if (data && data.status === 'ok' && data.parameters) {
+            for (const [k, p] of Object.entries(data.parameters)) {
+                if (blueprintState.parameters[k]) {
+                    blueprintState.parameters[k].value = p.value;
+                    blueprintState.parameters[k].override = p.value;
+                } else {
+                    blueprintState.parameters[k] = {
+                        value: p.value,
+                        override: p.value,
+                        unit: p.unit || "mm",
+                        comment: p.comment || "Detected feature"
+                    };
+                }
+            }
+            if (data.features) {
+                blueprintState.features = data.features;
+            }
+            renderBlueprintParamTable();
+            renderBlueprintSVG();
+            updateBlueprint3D();
+            showNotification("✓ CONTOURS & MEASUREMENTS UPDATED");
+        }
+    } catch(e) {
+        console.warn("[BLUEPRINT] Auto analysis fallback:", e);
+    }
+}
+
+function setBlueprintDrawMode(mode) {
+    blueprintState.drawMode = mode;
+    document.querySelectorAll('.blueprint-view-toggles .cyber-mini-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(`btn-bp-view-${mode}`)?.classList.add('active');
+    renderBlueprintSVG();
+}
+
+function renderBlueprintParamTable() {
+    const tbody = document.getElementById('blueprint-param-tbody');
+    if (!tbody) return;
+
+    tbody.innerHTML = Object.entries(blueprintState.parameters).map(([key, p]) => {
+        return `
+            <tr>
+                <td style="font-weight:700; color:#00F0FF;">${key}</td>
+                <td style="color:rgba(255,255,255,0.7);">${p.value.toFixed(1)} ${p.unit}</td>
+                <td>
+                    <input type="number" step="0.1" class="blueprint-override-input" 
+                           value="${p.override.toFixed(1)}" 
+                           onchange="onBlueprintParamChange('${key}', this.value)" />
+                    <span style="font-size:10px; color:rgba(255,255,255,0.5);">${p.unit}</span>
+                </td>
+                <td style="color:#FFB300; font-size:10px;">${p.comment}</td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function onBlueprintParamChange(key, val) {
+    const num = parseFloat(val);
+    if (!isNaN(num) && blueprintState.parameters[key]) {
+        blueprintState.parameters[key].override = num;
+        renderBlueprintSVG();
+        updateBlueprint3D();
+        const statusEl = document.getElementById('blueprint-status-text');
+        if (statusEl) statusEl.innerText = `CALIPER OVERRIDE: ${key} = ${num.toFixed(1)}mm`;
+    }
+}
+
+function resetParametricDefaults() {
+    for (const p of Object.values(blueprintState.parameters)) {
+        p.override = p.value;
+    }
+    renderBlueprintParamTable();
+    renderBlueprintSVG();
+    updateBlueprint3D();
+    showNotification("RESET PARAMETERS TO DETECTED CONTOURS");
+}
+
+function addNewBlueprintParam() {
+    const name = prompt("Enter parameter name (e.g. wall_thickness):");
+    if (!name) return;
+    const cleanName = name.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const val = parseFloat(prompt("Enter value in mm:", "3.0")) || 3.0;
+    const comment = prompt("Enter feature purpose (e.g. Shell wall thickness):", "Custom user parameter") || "Custom";
+    blueprintState.parameters[cleanName] = {
+        value: val,
+        override: val,
+        unit: "mm",
+        comment: comment
+    };
+    renderBlueprintParamTable();
+    renderBlueprintSVG();
+    updateBlueprint3D();
+    showNotification(`ADDED PARAMETER: ${cleanName} = ${val}mm`);
+}
+
+function renderBlueprintSVG() {
+    const svg = document.getElementById('blueprint-svg');
+    if (!svg) return;
+
+    const L = blueprintState.parameters.case_length?.override || 96.0;
+    const W = blueprintState.parameters.case_width?.override || 52.0;
+    const T = blueprintState.parameters.case_thickness?.override || 8.8;
+    const R = blueprintState.parameters.corner_radius?.override || 8.0;
+    const D = blueprintState.parameters.lanyard_hole_dia?.override || 9.5;
+
+    const mode = blueprintState.drawMode;
+    let svgContent = '';
+
+    const scale = Math.min(280 / Math.max(L, 100), 200 / Math.max(W + T + 20, 80));
+
+    svgContent += `
+        <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00F0FF" />
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00FF88" />
+            </marker>
+        </defs>
+        <pattern id="eng-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(0, 240, 255, 0.05)" stroke-width="0.5"/>
+        </pattern>
+        <rect width="600" height="400" fill="url(#eng-grid)" />
+    `;
+
+    if (mode === 'all' || mode === 'top') {
+        const cx = (mode === 'all') ? 220 : 300;
+        const cy = (mode === 'all') ? 160 : 200;
+        const sL = L * scale;
+        const sW = W * scale;
+        const sR = R * scale;
+        const sD = D * scale;
+        const x0 = cx - sL / 2;
+        const y0 = cy - sW / 2;
+
+        svgContent += `
+            <line x1="${x0 - 15}" y1="${cy}" x2="${x0 + sL + 15}" y2="${cy}" stroke="rgba(0, 240, 255, 0.4)" stroke-dasharray="8,4,2,4" stroke-width="1" />
+            <line x1="${cx}" y1="${y0 - 15}" x2="${cx}" y2="${y0 + sW + 15}" stroke="rgba(0, 240, 255, 0.4)" stroke-dasharray="8,4,2,4" stroke-width="1" />
+            <rect x="${x0}" y="${y0}" width="${sL}" height="${sW}" rx="${sR}" ry="${sR}" 
+                  fill="rgba(0, 240, 255, 0.12)" stroke="#00F0FF" stroke-width="2" />
+            <text x="${cx}" y="${y0 - 20}" fill="#00F0FF" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">TOP VIEW (XY PLANE)</text>
+        `;
+
+        const hx = x0 + sL - (10 * scale);
+        const hy = y0 + (10 * scale);
+        svgContent += `
+            <circle cx="${hx}" cy="${hy}" r="${sD / 2}" fill="rgba(255, 179, 0, 0.25)" stroke="#FFB300" stroke-width="1.5" />
+            <line x1="${hx - sD}" y1="${hy}" x2="${hx + sD}" y2="${hy}" stroke="#FFB300" stroke-dasharray="3,2" stroke-width="0.8"/>
+            <line x1="${hx}" y1="${hy - sD}" x2="${hx}" y2="${hy + sD}" stroke="#FFB300" stroke-dasharray="3,2" stroke-width="0.8"/>
+            <text x="${hx}" y="${hy - sD/2 - 6}" fill="#FFB300" font-family="monospace" font-size="9" text-anchor="middle">Ø${D.toFixed(1)}</text>
+        `;
+
+        const dimY = y0 + sW + 20;
+        svgContent += `
+            <line x1="${x0}" y1="${dimY}" x2="${x0 + sL}" y2="${dimY}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />
+            <line x1="${x0}" y1="${y0 + sW}" x2="${x0}" y2="${dimY + 6}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <line x1="${x0 + sL}" y1="${y0 + sW}" x2="${x0 + sL}" y2="${dimY + 6}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <text x="${cx}" y="${dimY - 5}" fill="#00FF88" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">${L.toFixed(1)} mm</text>
+        `;
+
+        const dimX = x0 - 25;
+        svgContent += `
+            <line x1="${dimX}" y1="${y0}" x2="${dimX}" y2="${y0 + sW}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />
+            <line x1="${x0}" y1="${y0}" x2="${dimX - 6}" y2="${y0}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <line x1="${x0}" y1="${y0 + sW}" x2="${dimX - 6}" y2="${y0 + sW}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <text x="${dimX - 8}" y="${cy + 4}" fill="#00FF88" font-family="monospace" font-size="11" font-weight="700" text-anchor="end">${W.toFixed(1)} mm</text>
+            <text x="${x0 + sR + 2}" y="${y0 + 14}" fill="#00F0FF" font-family="monospace" font-size="9">R${R.toFixed(1)}</text>
+        `;
+    }
+
+    if (mode === 'all' || mode === 'front') {
+        const fx = (mode === 'all') ? 220 : 300;
+        const fy = (mode === 'all') ? 315 : 220;
+        const sL = L * scale;
+        const sT = Math.max(T * scale, 12);
+        const x0 = fx - sL / 2;
+        const y0 = fy - sT / 2;
+
+        svgContent += `
+            <rect x="${x0}" y="${y0}" width="${sL}" height="${sT}" rx="2" ry="2" 
+                  fill="rgba(0, 240, 255, 0.15)" stroke="#00F0FF" stroke-width="1.5" />
+            <text x="${fx}" y="${y0 - 8}" fill="#00F0FF" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle">FRONT VIEW (XZ PLANE)</text>
+            <line x1="${x0 + sL + 15}" y1="${y0}" x2="${x0 + sL + 15}" y2="${y0 + sT}" stroke="#00FF88" stroke-width="1" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)"/>
+            <text x="${x0 + sL + 22}" y="${fy + 4}" fill="#00FF88" font-family="monospace" font-size="9" font-weight="700">${T.toFixed(1)} mm</text>
+        `;
+    }
+
+    if (mode === 'all' || mode === 'side') {
+        const sx = (mode === 'all') ? 480 : 300;
+        const sy = (mode === 'all') ? 160 : 200;
+        const sW = W * scale;
+        const sT = Math.max(T * scale, 12);
+        const x0 = sx - sT / 2;
+        const y0 = sy - sW / 2;
+
+        svgContent += `
+            <rect x="${x0}" y="${y0}" width="${sT}" height="${sW}" rx="2" ry="2" 
+                  fill="rgba(0, 240, 255, 0.15)" stroke="#00F0FF" stroke-width="1.5" />
+            <text x="${sx}" y="${y0 - 15}" fill="#00F0FF" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle">RIGHT VIEW (YZ PLANE)</text>
+        `;
+    }
+
+    svg.innerHTML = svgContent;
+}
+
+let bp3d = {
+    canvas: null,
+    ctx: null,
+    rotX: 0.5,
+    rotY: -0.6,
+    zoom: 1.0,
+    isDragging: false,
+    lastX: 0,
+    lastY: 0
+};
+
+function initBlueprint3D() {
+    bp3d.canvas = document.getElementById('blueprint-3d-canvas');
+    if (!bp3d.canvas) return;
+
+    const wrap = document.getElementById('blueprint-3d-wrap');
+    if (wrap) {
+        bp3d.canvas.width = wrap.clientWidth || 300;
+        bp3d.canvas.height = wrap.clientHeight || 180;
+    }
+    bp3d.ctx = bp3d.canvas.getContext('2d');
+
+    bp3d.canvas.onmousedown = (e) => {
+        bp3d.isDragging = true;
+        bp3d.lastX = e.clientX;
+        bp3d.lastY = e.clientY;
+    };
+    window.addEventListener('mousemove', (e) => {
+        if (!bp3d.isDragging) return;
+        const dx = e.clientX - bp3d.lastX;
+        const dy = e.clientY - bp3d.lastY;
+        bp3d.rotY += dx * 0.01;
+        bp3d.rotX += dy * 0.01;
+        bp3d.lastX = e.clientX;
+        bp3d.lastY = e.clientY;
+        updateBlueprint3D();
+    });
+    window.addEventListener('mouseup', () => { bp3d.isDragging = false; });
+
+    bp3d.canvas.onwheel = (e) => {
+        e.preventDefault();
+        bp3d.zoom *= (e.deltaY > 0 ? 0.9 : 1.1);
+        bp3d.zoom = Math.max(0.4, Math.min(bp3d.zoom, 2.5));
+        updateBlueprint3D();
+    };
+
+    bp3d.canvas.ontouchstart = (e) => {
+        if (e.touches.length === 1) {
+            bp3d.isDragging = true;
+            bp3d.lastX = e.touches[0].clientX;
+            bp3d.lastY = e.touches[0].clientY;
+        }
+    };
+    bp3d.canvas.ontouchmove = (e) => {
+        if (!bp3d.isDragging || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - bp3d.lastX;
+        const dy = e.touches[0].clientY - bp3d.lastY;
+        bp3d.rotY += dx * 0.015;
+        bp3d.rotX += dy * 0.015;
+        bp3d.lastX = e.touches[0].clientX;
+        bp3d.lastY = e.touches[0].clientY;
+        updateBlueprint3D();
+    };
+    bp3d.canvas.ontouchend = () => { bp3d.isDragging = false; };
+
+    updateBlueprint3D();
+}
+
+function updateBlueprint3D() {
+    if (!bp3d.canvas || !bp3d.ctx) return;
+    const ctx = bp3d.ctx;
+    const W = bp3d.canvas.width;
+    const H = bp3d.canvas.height;
+
+    ctx.clearRect(0, 0, W, H);
+
+    const L = (blueprintState.parameters.case_length?.override || 96.0);
+    const Wd = (blueprintState.parameters.case_width?.override || 52.0);
+    const T = (blueprintState.parameters.case_thickness?.override || 8.8);
+
+    const scale = (Math.min(W, H) / 180) * bp3d.zoom;
+    const cx = W / 2;
+    const cy = H / 2;
+
+    const hl = (L / 2) * scale;
+    const hw = (Wd / 2) * scale;
+    const ht = (T / 2) * scale;
+
+    const vertices = [
+        [-hl, -hw, -ht], [hl, -hw, -ht], [hl, hw, -ht], [-hl, hw, -ht],
+        [-hl, -hw,  ht], [hl, -hw,  ht], [hl, hw,  ht], [-hl, hw,  ht]
+    ];
+
+    const cosY = Math.cos(bp3d.rotY), sinY = Math.sin(bp3d.rotY);
+    const cosX = Math.cos(bp3d.rotX), sinX = Math.sin(bp3d.rotX);
+
+    const proj = vertices.map(([x, y, z]) => {
+        const x1 = x * cosY + z * sinY;
+        const z1 = -x * sinY + z * cosY;
+        const y2 = y * cosX - z1 * sinX;
+        const z2 = y * sinX + z1 * cosX;
+        return [cx + x1, cy + y2, z2];
+    });
+
+    const faces = [
+        { idx: [0, 1, 2, 3], col: "rgba(0, 240, 255, 0.25)" },
+        { idx: [4, 5, 6, 7], col: "rgba(0, 240, 255, 0.45)" },
+        { idx: [0, 1, 5, 4], col: "rgba(0, 200, 220, 0.35)" },
+        { idx: [2, 3, 7, 6], col: "rgba(0, 180, 200, 0.20)" },
+        { idx: [0, 3, 7, 4], col: "rgba(0, 160, 180, 0.30)" },
+        { idx: [1, 2, 6, 5], col: "rgba(0, 220, 240, 0.40)" }
+    ];
+
+    faces.forEach(f => {
+        f.depth = f.idx.reduce((acc, i) => acc + proj[i][2], 0) / 4;
+    });
+    faces.sort((a, b) => a.depth - b.depth);
+
+    faces.forEach(f => {
+        ctx.beginPath();
+        ctx.moveTo(proj[f.idx[0]][0], proj[f.idx[0]][1]);
+        for (let i = 1; i < f.idx.length; i++) {
+            ctx.lineTo(proj[f.idx[i]][0], proj[f.idx[i]][1]);
+        }
+        ctx.closePath();
+        ctx.fillStyle = f.col;
+        ctx.fill();
+        ctx.strokeStyle = "#00F0FF";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+    });
+
+    // Draw Cutout Hole marker on top
+    ctx.beginPath();
+    ctx.arc(cx + (hl * 0.7 * cosY), cy - (hw * 0.7 * cosX), Math.max(3, 5 * scale), 0, Math.PI * 2);
+    ctx.fillStyle = "#FFB300";
+    ctx.fill();
+}
+
+async function buildInFusionFromBlueprint() {
+    showNotification("🚀 COMPILING PARAMETRIC CAD MODEL...");
+    const statusEl = document.getElementById('blueprint-status-text');
+    if (statusEl) statusEl.innerText = "COMPILING SKETCH CONSTRAINTS & EXECUTING IN FUSION 360...";
+
+    const schema = {
+        document_name: "BudE_Parametric_Part",
+        parameters: {},
+        features: blueprintState.features
+    };
+
+    for (const [k, p] of Object.entries(blueprintState.parameters)) {
+        schema.parameters[k] = {
+            value: p.override,
+            unit: p.unit,
+            comment: p.comment
+        };
+    }
+
+    try {
+        const res = await fetch(`${API_BASE}/cad/compile-parametric`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ schema: schema })
+        });
+        const data = await res.json();
+        if (data && data.status === 'ok') {
+            showNotification("✓ MODEL BUILT IN FUSION 360!");
+            if (statusEl) statusEl.innerText = "✓ SUCCESS: Truly parametric model compiled in Fusion 360!";
+        } else {
+            showNotification("⚠️ NOTICE: " + (data.error || "Check Fusion 360 bridge"));
+            if (statusEl) statusEl.innerText = "NOTICE: " + (data.error || "Check Fusion 360 bridge");
+        }
+    } catch(e) {
+        console.error("[BLUEPRINT] Build error:", e);
+        showNotification("BUILD TRIGGER ERROR (Check backend)");
+    }
+}
+
+function copyBlueprintSpecJson() {
+    const jsonStr = JSON.stringify(blueprintState, null, 2);
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(jsonStr);
+        showNotification("COPIED SPEC JSON TO CLIPBOARD");
+    }
+}
+
+function copyBlueprintPrompt() {
+    const L = blueprintState.parameters.case_length?.override || 96.0;
+    const W = blueprintState.parameters.case_width?.override || 52.0;
+    const T = blueprintState.parameters.case_thickness?.override || 8.8;
+    const R = blueprintState.parameters.corner_radius?.override || 8.0;
+    const D = blueprintState.parameters.lanyard_hole_dia?.override || 9.5;
+
+    const prompt = `BUD-E BLUEPRINT SPECIFICATION // PARAMETRIC CAD REQUEST
+Verified Caliper Dimensions:
+- Length: ${L.toFixed(1)} mm
+- Width: ${W.toFixed(1)} mm
+- Thickness / Extrude Depth: ${T.toFixed(1)} mm
+- Corner Fillet Radius: ${R.toFixed(1)} mm
+- Cutout Hole Diameter: ${D.toFixed(1)} mm
+
+Please create this model in Autodesk Fusion 360 using true parametric constraints (SketchDimension linked to UserParameter expressions). Ensure no unconstrained sketches or hardcoded coordinates.`;
+
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(prompt);
+        showNotification("COPIED CALIPER SPEC PROMPT FOR ANTIGRAVITY!");
+    }
+}

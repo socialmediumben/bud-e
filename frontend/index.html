@@ -352,6 +352,53 @@
                     </div>
                 </div>
 
+                <!-- Orthographic Multi-View Filmstrip (Optional 6-Sided Cube System) -->
+                <div class="cam-multiview-bar" id="cam-multiview-bar">
+                    <div class="multiview-label-group">
+                        <span class="multiview-title">ORTHOGRAPHIC VIEWS:</span>
+                        <span class="multiview-subtitle">(OPTIONAL 6-SIDED CUBE)</span>
+                    </div>
+                    <div class="multiview-tabs">
+                        <button class="mview-tab-btn active" id="tab-mview-top" onclick="switchMultiViewFace('top')">
+                            <span class="mview-icon">🔝</span>
+                            <span class="mview-text">TOP</span>
+                            <span class="mview-badge" id="mview-badge-top">EMPTY</span>
+                        </button>
+                        <button class="mview-tab-btn" id="tab-mview-front" onclick="switchMultiViewFace('front')">
+                            <span class="mview-icon">🪟</span>
+                            <span class="mview-text">FRONT</span>
+                            <span class="mview-badge" id="mview-badge-front">EMPTY</span>
+                        </button>
+                        <button class="mview-tab-btn" id="tab-mview-back" onclick="switchMultiViewFace('back')">
+                            <span class="mview-icon">🔙</span>
+                            <span class="mview-text">BACK</span>
+                            <span class="mview-badge" id="mview-badge-back">EMPTY</span>
+                        </button>
+                        <button class="mview-tab-btn" id="tab-mview-left" onclick="switchMultiViewFace('left')">
+                            <span class="mview-icon">◀️</span>
+                            <span class="mview-text">LEFT</span>
+                            <span class="mview-badge" id="mview-badge-left">EMPTY</span>
+                        </button>
+                        <button class="mview-tab-btn" id="tab-mview-right" onclick="switchMultiViewFace('right')">
+                            <span class="mview-icon">▶️</span>
+                            <span class="mview-text">RIGHT</span>
+                            <span class="mview-badge" id="mview-badge-right">EMPTY</span>
+                        </button>
+                        <button class="mview-tab-btn" id="tab-mview-bottom" onclick="switchMultiViewFace('bottom')">
+                            <span class="mview-icon">⬇️</span>
+                            <span class="mview-text">BOTTOM</span>
+                            <span class="mview-badge" id="mview-badge-bottom">EMPTY</span>
+                        </button>
+                    </div>
+                    <div class="multiview-actions">
+                        <button class="cyber-mini-btn" onclick="clearActiveFaceCapture()" title="Clear active face image">🗑️ CLEAR FACE</button>
+                        <button class="cyber-action-btn btn-bambu btn-blueprint-nav" onclick="openBlueprintStage()" title="Proceed to interactive dimension specification and 3D preview">
+                            <span>📋 OPEN BLUEPRINT</span>
+                            <span class="badge-count" id="mview-count-badge">(0 CAPTURED)</span>
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Cam Viewport Container -->
                 <div class="desk-cam-viewport-wrap" id="desk-cam-viewport-wrap">
                     <!-- Live Stream Mode View -->
@@ -423,6 +470,98 @@
                                 <span>COPY FOR ANTIGRAVITY</span>
                             </button>
                         </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- APP: INTERACTIVE BLUEPRINT & SPECIFICATION -->
+            <section class="stage-view" id="stage-blueprint">
+                <div class="stage-header">
+                    <div class="stage-title-wrap">
+                        <span class="stage-icon">📋</span>
+                        <span class="stage-title">INTERACTIVE BLUEPRINT & SPECIFICATION</span>
+                        <span class="live-pill" style="margin-left: 10px;">ORTHOGRAPHIC SPEC</span>
+                    </div>
+                    <div class="stage-header-actions">
+                        <button class="cyber-mini-btn" onclick="runVisionAutoAnalysis()" title="Extract contour dimensions using OpenCV">🔍 EXTRACT CONTOURS</button>
+                        <button class="cyber-mini-btn" onclick="resetParametricDefaults()" title="Reset caliper overrides to detected values">🔄 RESET VALUES</button>
+                        <button class="cyber-action-btn btn-bambu" onclick="buildInFusionFromBlueprint()" title="Compile truly parametric model and send to Fusion 360">
+                            <span class="action-icon">🚀</span>
+                            <span>BUILD IN FUSION 360</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="blueprint-container">
+                    <!-- Left Column: 2D Orthographic Technical Drawing -->
+                    <div class="blueprint-left-col">
+                        <div class="blueprint-drawing-card">
+                            <div class="blueprint-card-header">
+                                <span class="blueprint-card-title">📐 2D ORTHOGRAPHIC PROJECTION</span>
+                                <div class="blueprint-view-toggles">
+                                    <button class="cyber-mini-btn active" id="btn-bp-view-all" onclick="setBlueprintDrawMode('all')">ALL VIEWS</button>
+                                    <button class="cyber-mini-btn" id="btn-bp-view-top" onclick="setBlueprintDrawMode('top')">TOP</button>
+                                    <button class="cyber-mini-btn" id="btn-bp-view-front" onclick="setBlueprintDrawMode('front')">FRONT</button>
+                                    <button class="cyber-mini-btn" id="btn-bp-view-side" onclick="setBlueprintDrawMode('side')">SIDE</button>
+                                </div>
+                            </div>
+                            <div class="blueprint-canvas-wrap" id="blueprint-canvas-wrap">
+                                <svg id="blueprint-svg" class="blueprint-svg" viewBox="0 0 600 400" preserveAspectRatio="xMidYMid meet">
+                                    <!-- Dynamic SVG Technical Drawing generated by blueprint engine -->
+                                </svg>
+                            </div>
+                            <div class="blueprint-scale-tag" id="blueprint-scale-tag">SCALE: 1:1 CALIBRATED (1" = 25.4mm)</div>
+                        </div>
+                    </div>
+
+                    <!-- Right Column: 3D WebGL Inspection & Caliper Parameter Table -->
+                    <div class="blueprint-right-col">
+                        <!-- 3D Solid Preview Box -->
+                        <div class="blueprint-3d-card">
+                            <div class="blueprint-card-header">
+                                <span class="blueprint-card-title">🧊 3D SOLID PREVIEW</span>
+                                <span class="blueprint-hint-tag">DRAG TO ROTATE // PINCH/WHEEL TO ZOOM</span>
+                            </div>
+                            <div class="blueprint-3d-wrap" id="blueprint-3d-wrap">
+                                <canvas id="blueprint-3d-canvas"></canvas>
+                            </div>
+                        </div>
+
+                        <!-- Parametric Caliper Override Table -->
+                        <div class="blueprint-table-card">
+                            <div class="blueprint-card-header">
+                                <span class="blueprint-card-title">📏 PARAMETRIC SPEC & CALIPER OVERRIDES</span>
+                                <button class="cyber-mini-btn" onclick="addNewBlueprintParam()">+ ADD PARAM</button>
+                            </div>
+                            <div class="blueprint-table-scroll">
+                                <table class="blueprint-table" id="blueprint-param-table">
+                                    <thead>
+                                        <tr>
+                                            <th>PARAMETER</th>
+                                            <th>DETECTED (mm)</th>
+                                            <th>OVERRIDE (mm)</th>
+                                            <th>FEATURE / PURPOSE</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="blueprint-param-tbody">
+                                        <!-- Dynamically generated rows -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Status Bar -->
+                <div class="blueprint-footer-bar">
+                    <div class="blueprint-status-text" id="blueprint-status-text">READY // Adjust values with calipers or click 'BUILD IN FUSION 360'</div>
+                    <div class="blueprint-footer-actions">
+                        <button class="cyber-mini-btn" onclick="copyBlueprintSpecJson()" title="Copy JSON schema for AI or records">📋 COPY SPEC JSON</button>
+                        <button class="cyber-mini-btn" onclick="copyBlueprintPrompt()" title="Copy prompt with exact caliper dimensions">📋 COPY FOR ANTIGRAVITY</button>
+                        <button class="cyber-action-btn btn-bambu" onclick="buildInFusionFromBlueprint()">
+                            <span class="action-icon">🚀</span>
+                            <span>COMPILE & BUILD IN FUSION 360</span>
+                        </button>
                     </div>
                 </div>
             </section>

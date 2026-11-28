@@ -58,6 +58,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, '..', '..'))
 FUSION_BRIDGE_DIR = os.path.join(PROJECT_ROOT, 'services', 'fusion_bridge')
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, 'frontend')
 
+sys.path.insert(0, PROJECT_ROOT)
 sys.path.insert(0, FUSION_BRIDGE_DIR)
 from client import BudEFusionClient
 from agent import BudEAgent, load_config
@@ -836,6 +837,58 @@ class BudEHandler(SimpleHTTPRequestHandler):
             else:
                 self._send_json({'status': 'error', 'error': 'No vision capture available'}, status=404)
 
+        elif path == '/api/setup-instructions':
+            setup_path = os.path.join(PROJECT_ROOT, 'ANTIGRAVITY_SETUP.md')
+            if os.path.exists(setup_path):
+                try:
+                    with open(setup_path, 'r', encoding='utf-8') as f:
+                        content = f.read()
+                    self._send_json({'status': 'ok', 'instructions': content})
+                except Exception as e:
+                    self._send_json({'status': 'error', 'error': str(e)}, status=500)
+            else:
+                self._send_json({'status': 'error', 'error': 'ANTIGRAVITY_SETUP.md not found'}, status=404)
+
+        elif path.startswith('/api/vision/multiview'):
+            multiview_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures', 'multiview')
+            os.makedirs(multiview_dir, exist_ok=True)
+            parts = path.strip('/').split('/')
+            if len(parts) == 4:
+                face = parts[3]
+                face_img = os.path.join(multiview_dir, f"{face}_latest.png")
+                if os.path.exists(face_img):
+                    with open(face_img, 'rb') as f:
+                        data = f.read()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'image/png')
+                    self.send_header('Content-Length', str(len(data)))
+                    self.send_header('Access-Control-Allow-Origin', '*')
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                else:
+                    self._send_json({'status': 'error', 'error': f'View {face} not captured'}, status=404)
+                    return
+            session_file = os.path.join(multiview_dir, 'session.json')
+            if os.path.exists(session_file):
+                try:
+                    with open(session_file, 'r', encoding='utf-8') as f:
+                        session_data = json.load(f)
+                    self._send_json({'status': 'ok', 'session': session_data})
+                except Exception as e:
+                    self._send_json({'status': 'error', 'error': str(e)}, status=500)
+            else:
+                self._send_json({'status': 'ok', 'session': {'views': {}}})
+
+        elif path == '/api/vision/analyze':
+            latest_path = os.path.join(PROJECT_ROOT, 'scratch', 'captures', 'desk_vision_latest.png')
+            try:
+                from services.backend.vision_processor import analyze_orthophoto
+                res = analyze_orthophoto(latest_path, scale_ppi=100.0)
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({'status': 'error', 'error': str(e)}, status=500)
+
         else:
             # Fall back to serving static frontend files
             super().do_GET()
@@ -1057,6 +1110,61 @@ output = 'Camera reoriented to {preset}'
                 })
             except Exception as e:
                 print(f"[VISION] Error saving capture: {e}", flush=True)
+                self._send_json({'status': 'error', 'error': str(e)}, status=500)
+
+        elif path == '/api/vision/multiview':
+            multiview_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures', 'multiview')
+            os.makedirs(multiview_dir, exist_ok=True)
+            views = req_data.get('views', {})
+            session_file = os.path.join(multiview_dir, 'session.json')
+            import base64
+            saved_views = {}
+            for face, view_info in views.items():
+                if not view_info:
+                    continue
+                img_b64 = view_info.get('image', '')
+                if ',' in img_b64:
+                    img_b64 = img_b64.split(',', 1)[1]
+                if img_b64:
+                    try:
+                        img_bytes = base64.b64decode(img_b64)
+                        face_file = os.path.join(multiview_dir, f"{face}_latest.png")
+                        with open(face_file, 'wb') as f:
+                            f.write(img_bytes)
+                        # Also if face is top, save as desk_vision_latest.png for backward compat
+                        if face == 'top':
+                            compat_path = os.path.join(PROJECT_ROOT, 'scratch', 'captures', 'desk_vision_latest.png')
+                            with open(compat_path, 'wb') as f:
+                                f.write(img_bytes)
+                        saved_views[face] = {
+                            'file': face_file,
+                            'scale_ppi': view_info.get('scale_ppi', 100),
+                            'width_in': view_info.get('width_in', 0),
+                            'height_in': view_info.get('height_in', 0),
+                            'timestamp': view_info.get('timestamp', int(time.time()))
+                        }
+                    except Exception as e:
+                        print(f"[VISION] Error saving face {face}: {e}", flush=True)
+
+            session_meta = {
+                'updated_at': int(time.time()),
+                'views': saved_views
+            }
+            try:
+                with open(session_file, 'w', encoding='utf-8') as f:
+                    json.dump(session_meta, f, indent=2)
+            except Exception as e:
+                pass
+            print(f"[VISION] Multi-view session updated: {list(saved_views.keys())}", flush=True)
+            self._send_json({'status': 'ok', 'saved_views': list(saved_views.keys()), 'session': session_meta})
+
+        elif path == '/api/cad/compile-parametric':
+            schema = req_data.get('schema', {})
+            try:
+                from services.fusion_bridge.parametric_builder import compile_and_send_to_fusion
+                res = compile_and_send_to_fusion(schema, host=fusion_client.host, port=fusion_client.port)
+                self._send_json(res)
+            except Exception as e:
                 self._send_json({'status': 'error', 'error': str(e)}, status=500)
 
         elif path == '/api/media/control':
