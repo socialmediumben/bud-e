@@ -3338,6 +3338,26 @@ body.cyber-body {
     transform: translateY(-1px);
 }
 
+.cyber-slider-mini {
+    -webkit-appearance: none;
+    height: 5px;
+    background: #0A1B36;
+    border: 1px solid rgba(0, 240, 255, 0.3);
+    border-radius: 3px;
+    outline: none;
+}
+
+.cyber-slider-mini::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #00FF88;
+    border: 2px solid #040916;
+    cursor: pointer;
+    box-shadow: 0 0 8px rgba(0, 255, 136, 0.8);
+}
+
 .markup-color-picker {
     display: flex;
     align-items: center;

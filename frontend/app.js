@@ -3022,8 +3022,150 @@ function setupCalibrationInteraction() {
 }
 
 // ==========================================================================
+// COMPUTER VISION HELPERS: OTSU THRESHOLDING & CONNECTED COMPONENTS
+// ==========================================================================
+
+// Otsu's Global Bimodal Thresholding
+function otsuThreshold(data, count) {
+    const hist = new Int32Array(256);
+    for (let i = 0; i < count; i += 4) {
+        const lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) | 0;
+        hist[lum]++;
+    }
+    const total = count / 4;
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+
+    let sumB = 0, wB = 0, maxVar = 0, threshold = 140;
+    for (let t = 0; t < 256; t++) {
+        wB += hist[t];
+        if (wB === 0) continue;
+        const wF = total - wB;
+        if (wF === 0) break;
+        sumB += t * hist[t];
+        const mB = sumB / wB;
+        const mF = (sum - sumB) / wF;
+        const betweenVar = wB * wF * (mB - mF) * (mB - mF);
+        if (betweenVar > maxVar) {
+            maxVar = betweenVar;
+            threshold = t;
+        }
+    }
+    return threshold;
+}
+
+// Connected Component Isolation: Keeps ONLY the single largest connected blob
+function isolateLargestConnectedComponent(rawMask, W, H) {
+    const visited = new Uint8Array(W * H);
+    let maxComponent = [];
+    let maxArea = 0;
+
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const idx = y * W + x;
+            if (rawMask[idx] === 1 && visited[idx] === 0) {
+                const queue = [idx];
+                visited[idx] = 1;
+                const component = [idx];
+                let head = 0;
+
+                while (head < queue.length) {
+                    const cIdx = queue[head++];
+                    const cx = cIdx % W;
+                    const cy = Math.floor(cIdx / W);
+
+                    const neighbors = [
+                        cx > 0 ? cIdx - 1 : -1,
+                        cx < W - 1 ? cIdx + 1 : -1,
+                        cy > 0 ? cIdx - W : -1,
+                        cy < H - 1 ? cIdx + W : -1
+                    ];
+
+                    for (let n of neighbors) {
+                        if (n !== -1 && rawMask[n] === 1 && visited[n] === 0) {
+                            visited[n] = 1;
+                            queue.push(n);
+                            component.push(n);
+                        }
+                    }
+                }
+
+                if (component.length > maxArea) {
+                    maxArea = component.length;
+                    maxComponent = component;
+                }
+            }
+        }
+    }
+
+    const cleanMask = new Uint8Array(W * H);
+    for (let i = 0; i < maxComponent.length; i++) {
+        cleanMask[maxComponent[i]] = 1;
+    }
+    return { cleanMask, area: maxArea };
+}
+
+// Moore-Neighbor Clockwise Contour Boundary Walk
+function traceMooreNeighborBoundary(mask, W, H) {
+    let startX = -1, startY = -1;
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            if (mask[y * W + x] === 1) {
+                startX = x;
+                startY = y;
+                break;
+            }
+        }
+        if (startX !== -1) break;
+    }
+
+    if (startX === -1) return [];
+
+    // 8-connected neighborhood offsets (clockwise from West):
+    const dx = [-1, -1,  0,  1, 1, 1, 0, -1];
+    const dy = [ 0, -1, -1, -1, 0, 1, 1,  1];
+
+    const boundary = [];
+    let currX = startX;
+    let currY = startY;
+    boundary.push([currX, currY]);
+
+    let bDir = 0; // West
+    let maxSteps = W * H;
+    let steps = 0;
+
+    while (steps < maxSteps) {
+        steps++;
+        let foundNext = false;
+        let searchDir = (bDir + 5) % 8;
+
+        for (let i = 0; i < 8; i++) {
+            const dir = (searchDir + i) % 8;
+            const nx = currX + dx[dir];
+            const ny = currY + dy[dir];
+
+            if (nx >= 0 && nx < W && ny >= 0 && ny < H && mask[ny * W + nx] === 1) {
+                currX = nx;
+                currY = ny;
+                bDir = dir;
+                boundary.push([currX, currY]);
+                foundNext = true;
+                break;
+            }
+        }
+
+        if (!foundNext) break;
+        if (currX === startX && currY === startY && boundary.length > 4) {
+            break;
+        }
+    }
+
+    return boundary;
+}
+
+// ==========================================================================
 // AUTOMATIC WHITE PAPER DETECTION & HOMOGRAPHY RECTIFICATION
-// Uses adaptive contrast thresholding & quadrant centroid distance clustering
+// Uses Otsu's bimodal thresholding & largest connected blob isolation
 // ==========================================================================
 function autoDetectPaperSheet(quiet = false) {
     const sourceEl = (deskCamDisplayCanvas && deskCamDisplayCanvas.width > 0) ? deskCamDisplayCanvas : deskCamVideo;
@@ -3049,28 +3191,14 @@ function autoDetectPaperSheet(quiet = false) {
     const imgData = sampleCtx.getImageData(0, 0, sampleW, sampleH);
     const data = imgData.data;
 
-    // Step 1: Find peak luminance in frame (white paper is the brightest diffuse region)
-    let maxLum = 0;
-    for (let i = 0; i < data.length; i += 4) {
-        const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        if (lum > maxLum) maxLum = lum;
-    }
+    // Use Otsu's thresholding to find optimal divider between paper and desk
+    const otsuT = otsuThreshold(data, data.length);
+    const paperMask = new Uint8Array(sampleW * sampleH);
+    const marginX = Math.round(sampleW * 0.015);
+    const marginY = Math.round(sampleH * 0.015);
 
-    if (maxLum < 100) {
-        if (!quiet) showNotification("IMAGE TOO DARK FOR PAPER DETECTION");
-        return false;
-    }
-
-    // White paper: within 70% of peak luminance, and low color saturation (< 0.22)
-    // Wood desk has high yellow/red saturation (> 0.30) and lower brightness (< 65% of max)
-    const lumThreshold = Math.max(130, maxLum * 0.72);
-    const whitePoints = [];
-    const marginX = sampleW * 0.02;
-    const marginY = sampleH * 0.02;
-
-    let sumX = 0, sumY = 0;
-    for (let y = Math.round(marginY); y < sampleH - marginY; y++) {
-        for (let x = Math.round(marginX); x < sampleW - marginX; x++) {
+    for (let y = marginY; y < sampleH - marginY; y++) {
+        for (let x = marginX; x < sampleW - marginX; x++) {
             const idx = (y * sampleW + x) * 4;
             const r = data[idx];
             const g = data[idx + 1];
@@ -3081,39 +3209,52 @@ function autoDetectPaperSheet(quiet = false) {
             const minC = Math.min(r, g, b);
             const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
 
-            if (lum >= lumThreshold && sat < 0.25) {
-                whitePoints.push({ x, y });
+            if (lum >= otsuT && sat < 0.28) {
+                paperMask[y * sampleW + x] = 1;
+            }
+        }
+    }
+
+    // Isolate the single largest connected bright blob (the paper sheet)
+    const { cleanMask: paperBlob, area: paperArea } = isolateLargestConnectedComponent(paperMask, sampleW, sampleH);
+
+    if (paperArea < (sampleW * sampleH * 0.04)) {
+        if (!quiet) showNotification("COULD NOT FIND WHITE PAPER (CHECK LIGHTING OR USE DARK MAT)");
+        return false;
+    }
+
+    // Centroid of the paper blob
+    let sumX = 0, sumY = 0;
+    for (let y = 0; y < sampleH; y++) {
+        for (let x = 0; x < sampleW; x++) {
+            if (paperBlob[y * sampleW + x] === 1) {
                 sumX += x;
                 sumY += y;
             }
         }
     }
+    const cx = sumX / paperArea;
+    const cy = sumY / paperArea;
 
-    const totalPts = whitePoints.length;
-    if (totalPts < sampleW * sampleH * 0.04) {
-        if (!quiet) showNotification("COULD NOT FIND WHITE PAPER (INSUFFICIENT CONTRAST / NOT DETECTED)");
-        return false;
-    }
-
-    const cx = sumX / totalPts;
-    const cy = sumY / totalPts;
-
-    // Step 2: In each of the 4 quadrants around the paper centroid,
-    // find the corner as the point farthest from centroid (ignoring top 2% outlier speckles)
+    // Find the 4 corners as farthest points in each quadrant
     const qTL = [], qTR = [], qBR = [], qBL = [];
-    for (let i = 0; i < totalPts; i++) {
-        const p = whitePoints[i];
-        const distSq = (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy);
-        if (p.x < cx && p.y < cy) qTL.push({ p, distSq });
-        else if (p.x >= cx && p.y < cy) qTR.push({ p, distSq });
-        else if (p.x >= cx && p.y >= cy) qBR.push({ p, distSq });
-        else if (p.x < cx && p.y >= cy) qBL.push({ p, distSq });
+    for (let y = 0; y < sampleH; y++) {
+        for (let x = 0; x < sampleW; x++) {
+            if (paperBlob[y * sampleW + x] === 1) {
+                const distSq = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                const p = { x, y };
+                if (x < cx && y < cy) qTL.push({ p, distSq });
+                else if (x >= cx && y < cy) qTR.push({ p, distSq });
+                else if (x >= cx && y >= cy) qBR.push({ p, distSq });
+                else if (x < cx && y >= cy) qBL.push({ p, distSq });
+            }
+        }
     }
 
     function getRobustExtreme(arr) {
         if (arr.length === 0) return null;
         arr.sort((a, b) => b.distSq - a.distSq);
-        const idx = Math.min(arr.length - 1, Math.floor(arr.length * 0.03));
+        const idx = Math.min(arr.length - 1, Math.floor(arr.length * 0.02));
         return arr[idx].p;
     }
 
@@ -3127,13 +3268,12 @@ function autoDetectPaperSheet(quiet = false) {
         return false;
     }
 
-    // Convert back to normalized coordinates (0..1)
     const normTL = { x: Math.max(0.01, Math.min(0.99, tlPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, tlPt.y / sampleH)) };
     const normTR = { x: Math.max(0.01, Math.min(0.99, trPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, trPt.y / sampleH)) };
     const normBR = { x: Math.max(0.01, Math.min(0.99, brPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, brPt.y / sampleH)) };
     const normBL = { x: Math.max(0.01, Math.min(0.99, blPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, blPt.y / sampleH)) };
 
-    // Auto-detect portrait vs landscape in REAL CAMERA PIXEL SPACE (not normalized space!)
+    // Auto-detect portrait vs landscape in REAL CAMERA PIXEL SPACE
     const topWidth = Math.hypot((normTR.x - normTL.x) * srcW, (normTR.y - normTL.y) * srcH);
     const bottomWidth = Math.hypot((normBR.x - normBL.x) * srcW, (normBR.y - normBL.y) * srcH);
     const leftHeight = Math.hypot((normBL.x - normTL.x) * srcW, (normBL.y - normTL.y) * srcH);
@@ -4958,6 +5098,30 @@ function simplifyPolygon(points, tolerance) {
     return rdp(points, tolerance * tolerance);
 }
 
+let sketchThreshold = 32;
+let isMaskPreviewActive = false;
+
+function adjustSketchThreshold(val) {
+    sketchThreshold = Math.max(10, Math.min(100, parseFloat(val) || 32));
+    const lbl = document.getElementById('sketch-threshold-val');
+    if (lbl) lbl.innerText = Math.round(sketchThreshold);
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (rectCanvas) {
+        extractLineArtSketchFromCanvas(rectCanvas);
+    }
+}
+
+function toggleMaskPreview() {
+    isMaskPreviewActive = !isMaskPreviewActive;
+    const btn = document.getElementById('btn-layer-mask');
+    if (btn) btn.classList.toggle('active', isMaskPreviewActive);
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (rectCanvas) {
+        extractLineArtSketchFromCanvas(rectCanvas);
+    }
+    showNotification(`SILHOUETTE MASK PREVIEW: ${isMaskPreviewActive ? 'ACTIVE (PURE BLACK & WHITE)' : 'OFF'}`);
+}
+
 function extractLineArtSketchFromCanvas(canvas) {
     if (!canvas || !sketchCanvas || !sketchCtx) return;
     const W = canvas.width;
@@ -4966,8 +5130,8 @@ function extractLineArtSketchFromCanvas(canvas) {
     const mmPerPx = 25.4 / ppi;
 
     // Step 1: Adaptive Paper Background Sampling from 4 Corners
-    // Since the object is placed in the center, the 4 corners of the rectified canvas
-    // are guaranteed to be the bare paper background under the current lighting.
+    // The user places the object near the center, so the 4 corners of the rectified
+    // canvas are 100% guaranteed to be the bare paper background under current lighting.
     const ctx = canvas.getContext('2d');
     const cornerW = Math.max(10, Math.round(W * 0.08));
     const cornerH = Math.max(10, Math.round(H * 0.08));
@@ -4989,9 +5153,9 @@ function extractLineArtSketchFromCanvas(canvas) {
         }
     });
 
-    bgR = bgCount > 0 ? bgR / bgCount : 200;
-    bgG = bgCount > 0 ? bgG / bgCount : 200;
-    bgB = bgCount > 0 ? bgB / bgCount : 200;
+    bgR = bgCount > 0 ? bgR / bgCount : 205;
+    bgG = bgCount > 0 ? bgG / bgCount : 205;
+    bgB = bgCount > 0 ? bgB / bgCount : 205;
 
     // Step 2: Downsample rectified canvas for fast contour extraction
     const gridW = 240;
@@ -5003,13 +5167,11 @@ function extractLineArtSketchFromCanvas(canvas) {
     gCtx.drawImage(canvas, 0, 0, gridW, gridH);
 
     const gData = gCtx.getImageData(0, 0, gridW, gridH).data;
-    const mask = new Uint8Array(gridW * gridH);
+    const rawMask = new Uint8Array(gridW * gridH);
 
-    const marginX = Math.round(gridW * 0.035);
-    const marginY = Math.round(gridH * 0.035);
-
-    let minX = gridW, maxX = 0, minY = gridH, maxY = 0;
-    let objCount = 0;
+    // Margin: ignore outer 4% of canvas where desk bleed or camera vignette occurs
+    const marginX = Math.round(gridW * 0.04);
+    const marginY = Math.round(gridH * 0.04);
 
     for (let gy = marginY; gy < gridH - marginY; gy++) {
         for (let gx = marginX; gx < gridW - marginX; gx++) {
@@ -5018,7 +5180,6 @@ function extractLineArtSketchFromCanvas(canvas) {
             const g = gData[idx + 1];
             const b = gData[idx + 2];
 
-            // Color distance from actual sampled paper background
             const dR = r - bgR;
             const dG = g - bgG;
             const dB = b - bgB;
@@ -5028,17 +5189,15 @@ function extractLineArtSketchFromCanvas(canvas) {
             const minC = Math.min(r, g, b);
             const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
 
-            // Physical object differs significantly from paper color or has saturation (blue SSD, orange ring)
-            if (colorDist > 28 || (sat > 0.20 && colorDist > 16)) {
-                mask[gy * gridW + gx] = 1;
-                objCount++;
-                if (gx < minX) minX = gx;
-                if (gx > maxX) maxX = gx;
-                if (gy < minY) minY = gy;
-                if (gy > maxY) maxY = gy;
+            if (colorDist > sketchThreshold || (sat > 0.22 && colorDist > (sketchThreshold * 0.6))) {
+                rawMask[gy * gridW + gx] = 1;
             }
         }
     }
+
+    // Step 3: Keep ONLY the single largest connected blob (the physical object)
+    // Completely eliminates all stray shadow specks, dust specks, and edge artifacts!
+    const { cleanMask: objectMask, area: objPixelCount } = isolateLargestConnectedComponent(rawMask, gridW, gridH);
 
     const scaleX = W / gridW;
     const scaleY = H / gridH;
@@ -5048,51 +5207,28 @@ function extractLineArtSketchFromCanvas(canvas) {
     let detectedRadius_mm = 8.0;
     let outerPolygon = [];
 
-    // Check if an object was isolated (> 80 sample pixels)
-    if (objCount > 80 && minX < maxX && minY < maxY) {
-        const rawOutline = [];
+    let minX = gridW, maxX = 0, minY = gridH, maxY = 0;
 
-        // Top edge
-        for (let x = minX; x <= maxX; x += 3) {
-            for (let y = minY; y <= maxY; y++) {
-                if (mask[y * gridW + x]) {
-                    rawOutline.push([x * scaleX, y * scaleY]);
-                    break;
+    if (objPixelCount > 60) {
+        // Find bounding envelope of the object blob
+        for (let gy = 0; gy < gridH; gy++) {
+            for (let gx = 0; gx < gridW; gx++) {
+                if (objectMask[gy * gridW + gx] === 1) {
+                    if (gx < minX) minX = gx;
+                    if (gx > maxX) maxX = gx;
+                    if (gy < minY) minY = gy;
+                    if (gy > maxY) maxY = gy;
                 }
             }
         }
 
-        // Right edge
-        for (let y = minY; y <= maxY; y += 3) {
-            for (let x = maxX; x >= minX; x--) {
-                if (mask[y * gridW + x]) {
-                    rawOutline.push([x * scaleX, y * scaleY]);
-                    break;
-                }
-            }
-        }
+        // Step 4: Moore-Neighbor Continuous Clockwise Perimeter Walk
+        // Produces a strictly continuous, non-self-intersecting closed polygon
+        const rawBoundary = traceMooreNeighborBoundary(objectMask, gridW, gridH);
+        const fullResBoundary = rawBoundary.map(pt => [pt[0] * scaleX, pt[1] * scaleY]);
 
-        // Bottom edge
-        for (let x = maxX; x >= minX; x -= 3) {
-            for (let y = maxY; y >= minY; y--) {
-                if (mask[y * gridW + x]) {
-                    rawOutline.push([x * scaleX, y * scaleY]);
-                    break;
-                }
-            }
-        }
-
-        // Left edge
-        for (let y = maxY; y >= minY; y -= 3) {
-            for (let x = minX; x <= maxX; x++) {
-                if (mask[y * gridW + x]) {
-                    rawOutline.push([x * scaleX, y * scaleY]);
-                    break;
-                }
-            }
-        }
-
-        outerPolygon = simplifyPolygon(rawOutline, 4.0);
+        // Simplify with RDP (epsilon ~ 4 pixels / ~1mm)
+        outerPolygon = simplifyPolygon(fullResBoundary, 4.0);
 
         const realW_px = (maxX - minX) * scaleX;
         const realH_px = (maxY - minY) * scaleY;
@@ -5100,7 +5236,7 @@ function extractLineArtSketchFromCanvas(canvas) {
         detectedWidth_mm = Math.round((Math.min(realW_px, realH_px) * mmPerPx) * 10) / 10;
         detectedRadius_mm = Math.min(8.0, Math.round((detectedWidth_mm * 0.15) * 10) / 10);
 
-        showNotification(`✓ ISOLATED OBJECT: ${detectedLength_mm}mm × ${detectedWidth_mm}mm`);
+        showNotification(`✓ SILHOUETTE TRACED: ${detectedLength_mm}mm × ${detectedWidth_mm}mm`);
     } else {
         const cX = W / 2, cY = H / 2;
         const bW = (96.0 / mmPerPx) / 2;
@@ -5109,7 +5245,11 @@ function extractLineArtSketchFromCanvas(canvas) {
             [cX - bW, cY - bH], [cX + bW, cY - bH],
             [cX + bW, cY + bH], [cX - bW, cY + bH]
         ];
-        showNotification("NO HIGH-CONTRAST OBJECT FOUND // PLACED DEFAULT SAN-DISK TEMPLATE");
+        minX = Math.round((cX - bW) / scaleX);
+        maxX = Math.round((cX + bW) / scaleX);
+        minY = Math.round((cY - bH) / scaleY);
+        maxY = Math.round((cY + bH) / scaleY);
+        showNotification("NO OBJECT DETECTED // ADJUST THRESHOLD SLIDER OR CHECK CONTRAST");
     }
 
     currentSketchVector.parameters.case_length = detectedLength_mm;
@@ -5118,8 +5258,7 @@ function extractLineArtSketchFromCanvas(canvas) {
     currentSketchVector.parameters.case_thickness = 8.8;
     currentSketchVector.outer = outerPolygon;
 
-    // SanDisk SSD complex carabiner notch profile
-    // Positioned relative to the detected object's top-right corner
+    // Carabiner Clip Notch: positioned at upper corner
     const fX1 = maxX * scaleX;
     const fY0 = minY * scaleY;
     const notchW_px = 14 * (ppi / 25.4);
@@ -5137,7 +5276,57 @@ function extractLineArtSketchFromCanvas(canvas) {
         [n_top_x - notchW_px * 1.1, n_top_y + notchH_px * 0.5]
     ];
 
-    renderSketchOverlay();
+    // If mask preview is active, render the binary mask directly
+    if (isMaskPreviewActive) {
+        renderBinaryMaskPreview(objectMask, gridW, gridH, W, H);
+    } else {
+        renderSketchOverlay();
+    }
+}
+
+function renderBinaryMaskPreview(mask, gW, gH, outW, outH) {
+    if (!sketchCanvas || !sketchCtx) return;
+    const ctx = sketchCtx;
+    ctx.clearRect(0, 0, outW, outH);
+
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = gW;
+    maskCanvas.height = gH;
+    const mCtx = maskCanvas.getContext('2d');
+    const imgData = mCtx.createImageData(gW, gH);
+    const d = imgData.data;
+
+    for (let i = 0; i < mask.length; i++) {
+        const p = i * 4;
+        if (mask[i] === 1) {
+            d[p] = 0;
+            d[p + 1] = 240;
+            d[p + 2] = 255;
+            d[p + 3] = 220;
+        } else {
+            d[p] = 0;
+            d[p + 1] = 0;
+            d[p + 2] = 0;
+            d[p + 3] = 160;
+        }
+    }
+    mCtx.putImageData(imgData, 0, 0);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(maskCanvas, 0, 0, outW, outH);
+
+    ctx.strokeStyle = '#00FF88';
+    ctx.lineWidth = 2.0;
+    const out = currentSketchVector.outer;
+    if (out && out.length >= 3) {
+        ctx.beginPath();
+        ctx.moveTo(out[0][0], out[0][1]);
+        for (let i = 1; i < out.length; i++) ctx.lineTo(out[i][0], out[i][1]);
+        ctx.closePath();
+        ctx.stroke();
+    }
+    ctx.restore();
 }
 
 function renderSketchOverlay() {

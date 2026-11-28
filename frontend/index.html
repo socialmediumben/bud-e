@@ -453,12 +453,19 @@
 
                     <!-- Markup / Review Controls -->
                     <div class="cam-ctrl-group" id="cam-markup-controls" style="display:none; flex-direction:column; align-items:stretch; gap:8px;">
-                        <!-- Row 0: View Layer Toggles -->
-                        <div class="cam-ctrl-row cam-layer-row">
+                        <!-- Row 0: View Layer Toggles & Silhouette Contrast -->
+                        <div class="cam-ctrl-row cam-layer-row" style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
                             <span class="layer-lbl">VIEW LAYER:</span>
                             <button class="cyber-mini-btn active" id="btn-layer-both" onclick="setSketchLayerMode('both')" title="Show both photo and line-art overlay">👁️ PHOTO + SKETCH</button>
                             <button class="cyber-mini-btn" id="btn-layer-photo" onclick="setSketchLayerMode('photo')" title="Show raw rectified photograph only">🖼️ PHOTO ONLY</button>
                             <button class="cyber-mini-btn" id="btn-layer-sketch" onclick="setSketchLayerMode('sketch')" title="Show vector line-art drawing only">✏️ SKETCH ONLY</button>
+                            <button class="cyber-mini-btn" id="btn-layer-mask" onclick="toggleMaskPreview()" title="Preview high-contrast binary silhouette mask">⬛ SILHOUETTE MASK</button>
+
+                            <div class="cam-contrast-group" style="display:inline-flex; align-items:center; gap:6px; margin-left:auto;">
+                                <span class="layer-lbl" style="font-size:10px;">THRESHOLD:</span>
+                                <input type="range" id="sketch-threshold-slider" min="15" max="85" value="32" oninput="adjustSketchThreshold(this.value)" class="cyber-slider-mini" style="width:80px; accent-color:#00FF88;" title="Adjust object vs paper contrast sensitivity">
+                                <span id="sketch-threshold-val" style="font-family:monospace; font-size:11px; color:#00FF88;">32</span>
+                            </div>
                         </div>
 
                         <!-- Row 1: Editing & Annotation Tools -->
