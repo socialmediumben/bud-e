@@ -1,8 +1,8 @@
 @echo off
 setlocal enabledelayedexpansion
-title BUD-E DUAL DECK LAUNCHER [v1.4.2]
+title BUD-E DUAL DECK LAUNCHER [v1.5.0]
 echo ========================================================
-echo        BUD-E // WORKSHOP DUAL-DECK INITIALIZER [v1.4.2]
+echo        BUD-E // WORKSHOP DUAL-DECK INITIALIZER [v1.5.0]
 echo ========================================================
 echo.
 

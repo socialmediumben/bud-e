@@ -249,6 +249,146 @@ def send_media_key(action: str) -> bool:
     return True
 
 
+# --- Virtual Input & Mouse Subsystem (Trackpad & Keyboard) ---
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_WHEEL = 0x0800
+
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+
+VK_MAP = {
+    'backspace': 0x08, 'bksp': 0x08,
+    'tab': 0x09,
+    'clear': 0x0C,
+    'enter': 0x0D, 'return': 0x0D,
+    'shift': 0x10,
+    'ctrl': 0x11, 'control': 0x11,
+    'alt': 0x12,
+    'pause': 0x13,
+    'capslock': 0x14,
+    'esc': 0x1B, 'escape': 0x1B,
+    'space': 0x20,
+    'pageup': 0x21,
+    'pagedown': 0x22,
+    'end': 0x23,
+    'home': 0x24,
+    'left': 0x25, 'arrowleft': 0x25,
+    'up': 0x26, 'arrowup': 0x26,
+    'right': 0x27, 'arrowright': 0x27,
+    'down': 0x28, 'arrowdown': 0x28,
+    'select': 0x29,
+    'printscreen': 0x2C, 'prtsc': 0x2C,
+    'insert': 0x2D,
+    'delete': 0x2E, 'del': 0x2E,
+    'win': 0x5B, 'windows': 0x5B, 'lwin': 0x5B, 'rwin': 0x5C,
+    'numpad0': 0x60, 'numpad1': 0x61, 'numpad2': 0x62, 'numpad3': 0x63,
+    'numpad4': 0x64, 'numpad5': 0x65, 'numpad6': 0x66, 'numpad7': 0x67,
+    'numpad8': 0x68, 'numpad9': 0x69,
+    'multiply': 0x6A, 'add': 0x6B, 'separator': 0x6C, 'subtract': 0x6D, 'decimal': 0x6E, 'divide': 0x6F,
+    'f1': 0x70, 'f2': 0x71, 'f3': 0x72, 'f4': 0x73, 'f5': 0x74, 'f6': 0x75,
+    'f7': 0x76, 'f8': 0x77, 'f9': 0x78, 'f10': 0x79, 'f11': 0x7A, 'f12': 0x7B,
+}
+
+def dispatch_mouse_input(action: str, params: dict) -> bool:
+    """Dispatches relative mouse movement, clicks, and wheel scrolling."""
+    try:
+        if action == 'move':
+            dx = int(round(float(params.get('dx', 0))))
+            dy = int(round(float(params.get('dy', 0))))
+            if dx != 0 or dy != 0:
+                user32.mouse_event(MOUSEEVENTF_MOVE, dx, dy, 0, 0)
+        elif action == 'click':
+            btn = params.get('button', 'left').lower()
+            btn_type = params.get('type', 'click').lower()
+            if btn == 'left':
+                if btn_type in ('down', 'click'): user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                if btn_type in ('up', 'click'): user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            elif btn == 'right':
+                if btn_type in ('down', 'click'): user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
+                if btn_type in ('up', 'click'): user32.mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
+            elif btn == 'middle':
+                if btn_type in ('down', 'click'): user32.mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, 0)
+                if btn_type in ('up', 'click'): user32.mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0)
+            elif btn == 'double':
+                user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                time.sleep(0.04)
+                user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        elif action == 'scroll':
+            delta = int(round(float(params.get('delta', 0))))
+            if delta != 0:
+                user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
+        return True
+    except Exception as e:
+        print(f"[INPUT-MOUSE] Error in {action}: {e}", flush=True)
+        return False
+
+def dispatch_keyboard_input(action: str, params: dict) -> bool:
+    """Dispatches virtual keystrokes, modifier combos, and text strings."""
+    try:
+        if action == 'tap':
+            key = str(params.get('key', ''))
+            modifiers = params.get('modifiers', [])
+            
+            # 1. Press modifiers
+            for m in modifiers:
+                vk = VK_MAP.get(str(m).lower())
+                if vk: user32.keybd_event(vk, 0, 0, 0)
+                
+            # 2. Press and release main key
+            vk = VK_MAP.get(key.lower())
+            if vk:
+                user32.keybd_event(vk, 0, 0, 0)
+                time.sleep(0.01)
+                user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+            elif len(key) == 1:
+                code = ord(key)
+                user32.keybd_event(0, code, KEYEVENTF_UNICODE, 0)
+                time.sleep(0.01)
+                user32.keybd_event(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0)
+                
+            # 3. Release modifiers (in reverse order)
+            for m in reversed(modifiers):
+                vk = VK_MAP.get(str(m).lower())
+                if vk: user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+
+        elif action == 'key_down':
+            key = str(params.get('key', '')).lower()
+            vk = VK_MAP.get(key)
+            if vk: user32.keybd_event(vk, 0, 0, 0)
+
+        elif action == 'key_up':
+            key = str(params.get('key', '')).lower()
+            vk = VK_MAP.get(key)
+            if vk: user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+
+        elif action == 'text':
+            text = str(params.get('text', ''))
+            for ch in text:
+                if ch == '\n':
+                    user32.keybd_event(0x0D, 0, 0, 0)
+                    user32.keybd_event(0x0D, 0, KEYEVENTF_KEYUP, 0)
+                elif ch == '\t':
+                    user32.keybd_event(0x09, 0, 0, 0)
+                    user32.keybd_event(0x09, 0, KEYEVENTF_KEYUP, 0)
+                else:
+                    code = ord(ch)
+                    user32.keybd_event(0, code, KEYEVENTF_UNICODE, 0)
+                    user32.keybd_event(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0)
+                time.sleep(0.003)
+        return True
+    except Exception as e:
+        print(f"[INPUT-KEY] Error in {action}: {e}", flush=True)
+        return False
+
+
 def dispatch_macro_key(macro: str) -> bool:
     """Dispatches keyboard macros to active Windows app via Win32 keybd_event & WScript.Shell."""
     VK_LWIN = 0x5B
@@ -682,6 +822,19 @@ output = 'Camera reoriented to {preset}'
                 print(f"[ANTIGRAVITY] Error launching remote: {e}")
                 self._send_json({'status': 'error', 'error': str(e)})
 
+        elif path == '/api/system/input':
+            input_type = req_data.get('type', 'mouse')
+            action = req_data.get('action', '')
+            params = req_data.get('params', {})
+            
+            if input_type == 'mouse':
+                res = dispatch_mouse_input(action, params)
+            elif input_type == 'keyboard':
+                res = dispatch_keyboard_input(action, params)
+            else:
+                res = False
+            self._send_json({'status': 'ok' if res else 'error', 'result': res})
+
         elif path == '/api/system/macro':
             macro = req_data.get('macro', '')
             print(f"[MACRO] Dispatching macro action: {macro}", flush=True)
@@ -745,7 +898,7 @@ def run_server():
     server = ThreadingHTTPServer(('0.0.0.0', 8080), BudEHandler)
     local_ip = get_primary_local_ip()
     print("==================================================================")
-    print("  BUD-E CYBERNETIC WORKSHOP ASSISTANT - BACKEND SERVER [v1.4.0]")
+    print("  BUD-E CYBERNETIC WORKSHOP ASSISTANT - BACKEND SERVER [v1.5.0]")
     print(f"  Local Deck URL:   http://127.0.0.1:8080")
     print(f"  LAN Network URL:  http://{local_ip}:8080")
     print(f"  Fusion Bridge:    {fusion_client.host}:{fusion_client.port}")

@@ -26,7 +26,7 @@
                         <span class="mascot-icon">🤖</span>
                     </div>
                     <div class="mascot-text">
-                        <span class="system-id">BUD-E // v1.4.2</span>
+                        <span class="system-id">BUD-E // v1.5.0</span>
                         <span class="sub-id">MODULAR WORKSPACE DECK</span>
                     </div>
                 </div>
@@ -615,7 +615,121 @@
                 </div>
             </section>
 
-            <!-- APP 9: TELEMETRY & CONNECTION STATUS DASHBOARD -->
+            <!-- APP 9: VIRTUAL KEYBOARD & TRACKPAD (PORTRAIT STACKED) -->
+            <section class="stage-view" id="stage-deckinput">
+                <div class="stage-header">
+                    <div class="stage-title-wrap">
+                        <span class="stage-icon">⌨️</span>
+                        <span class="stage-title">VIRTUAL KEYBOARD & TRACKPAD</span>
+                    </div>
+                    <div class="stage-actions">
+                        <div class="deckinput-mode-tabs">
+                            <button class="cyber-mini-btn active" id="tab-input-qwerty" onclick="setKeyboardMode('qwerty')">🔤 QWERTY</button>
+                            <button class="cyber-mini-btn" id="tab-input-numpad" onclick="setKeyboardMode('numpad')">🔢 NUMPAD (CAD)</button>
+                            <button class="cyber-mini-btn" id="tab-input-shortcuts" onclick="setKeyboardMode('shortcuts')">⚡ SHORTCUTS</button>
+                        </div>
+                        <span class="pulse-tag">TOUCH DECK ACTIVE</span>
+                    </div>
+                </div>
+
+                <div class="stage-body deckinput-stage-body">
+                    <!-- TOP REGION: VIRTUAL KEYBOARD -->
+                    <div class="deckinput-section deckinput-keyboard-section" id="deckinput-keyboard-area">
+                        <!-- Quick text send strip -->
+                        <div class="deckinput-quicksend-bar">
+                            <input type="text" id="deckinput-text-input" placeholder="Type or paste text here to dispatch directly..." onkeydown="if(event.key==='Enter') sendDirectTextInput()">
+                            <button class="cyber-mini-btn" onclick="sendDirectTextInput()" title="Dispatch full text string to active window">SEND ➔</button>
+                            <button class="cyber-mini-btn" onclick="clearDirectTextInput()" title="Clear text">CLEAR</button>
+                        </div>
+
+                        <!-- Sticky Modifier Indicator Bar -->
+                        <div class="deckinput-modifiers-bar">
+                            <button class="cyber-modifier-btn" id="mod-shift" onclick="toggleModifier('shift')">⇧ SHIFT</button>
+                            <button class="cyber-modifier-btn" id="mod-ctrl" onclick="toggleModifier('ctrl')">⌃ CTRL</button>
+                            <button class="cyber-modifier-btn" id="mod-alt" onclick="toggleModifier('alt')">⌥ ALT</button>
+                            <button class="cyber-modifier-btn" id="mod-win" onclick="toggleModifier('win')">⊞ WIN</button>
+                            <button class="cyber-mini-btn" style="margin-left:auto;" onclick="sendKeyTap('esc')">ESC</button>
+                            <button class="cyber-mini-btn" onclick="sendKeyTap('tab')">TAB</button>
+                            <button class="cyber-mini-btn" onclick="sendKeyTap('bksp')">⌫ BKSP</button>
+                            <button class="cyber-mini-btn" onclick="sendKeyTap('del')">DEL</button>
+                        </div>
+
+                        <!-- QWERTY Keyboard Matrix -->
+                        <div class="keyboard-matrix-container" id="kb-matrix-qwerty">
+                            <!-- Injected by app.js -->
+                        </div>
+
+                        <!-- Numpad / CAD Matrix -->
+                        <div class="keyboard-matrix-container" id="kb-matrix-numpad" style="display:none;">
+                            <!-- Injected by app.js -->
+                        </div>
+
+                        <!-- Shortcuts Matrix -->
+                        <div class="keyboard-matrix-container" id="kb-matrix-shortcuts" style="display:none;">
+                            <!-- Injected by app.js -->
+                        </div>
+                    </div>
+
+                    <!-- DIVIDER BAR WITH SENSITIVITY AND CONTROLS -->
+                    <div class="deckinput-divider">
+                        <div class="divider-label">
+                            <span class="label-title">🖱️ TRACKPAD SURFACE</span>
+                            <span class="sub-label">(TOUCH & GLIDE // TAP TO CLICK)</span>
+                        </div>
+                        <div class="trackpad-sens-controls">
+                            <span style="font-size:10px; color:#6C92BF; font-weight:bold;">SENSITIVITY:</span>
+                            <button class="sens-pill" data-sens="0.75" onclick="setTrackpadSensitivity(0.75)">0.75x</button>
+                            <button class="sens-pill active" data-sens="1.2" onclick="setTrackpadSensitivity(1.2)">1.2x</button>
+                            <button class="sens-pill" data-sens="1.8" onclick="setTrackpadSensitivity(1.8)">1.8x</button>
+                            <button class="sens-pill" data-sens="2.5" onclick="setTrackpadSensitivity(2.5)">2.5x</button>
+                        </div>
+                    </div>
+
+                    <!-- BOTTOM REGION: TRACKPAD SURFACE & CLICK BARS -->
+                    <div class="deckinput-section deckinput-trackpad-section">
+                        <div class="trackpad-touch-surface" id="deckinput-trackpad" title="Touch & glide cursor across your screens. Tap for left click.">
+                            <!-- Central HUD Crosshair & Instructions -->
+                            <div class="trackpad-hud-overlay">
+                                <div class="hud-crosshair"></div>
+                                <span class="hud-guide-text">GLIDE TO MOVE CURSOR // TAP TO CLICK</span>
+                            </div>
+                            
+                            <!-- Scroll Zone along the right edge -->
+                            <div class="trackpad-scroll-zone" id="deckinput-scroll-zone" title="Drag vertically here to scroll wheel (Zoom CAD / Scroll page)">
+                                <span class="scroll-tag">↕ SCROLL</span>
+                            </div>
+
+                            <!-- Touch visual ripple element -->
+                            <div class="touch-ripple" id="trackpad-touch-ripple"></div>
+                        </div>
+
+                        <!-- Physical Tactile Mouse Click Buttons -->
+                        <div class="trackpad-click-bar">
+                            <button class="cyber-mouse-btn btn-left-click" id="btn-mouse-left" onpointerdown="onMouseBtnDown('left')" onpointerup="onMouseBtnUp('left')">
+                                <span class="btn-icon">🖱️</span>
+                                <span class="btn-text">LEFT CLICK</span>
+                            </button>
+                            
+                            <button class="cyber-mouse-btn btn-middle-click" id="btn-mouse-middle" onpointerdown="onMouseBtnDown('middle')" onpointerup="onMouseBtnUp('middle')" title="Middle mouse button: Pan in Fusion 360, Shift+Middle for 3D Orbit">
+                                <span class="btn-icon">🎯</span>
+                                <span class="btn-text">MIDDLE / CAD PAN</span>
+                            </button>
+                            
+                            <button class="cyber-mouse-btn btn-drag-lock" id="btn-drag-lock" onclick="toggleDragLock()" title="Locks Left Click down for dragging objects or windows">
+                                <span class="btn-icon">🔒</span>
+                                <span class="btn-text" id="drag-lock-label">DRAG LOCK: OFF</span>
+                            </button>
+
+                            <button class="cyber-mouse-btn btn-right-click" id="btn-mouse-right" onpointerdown="onMouseBtnDown('right')" onpointerup="onMouseBtnUp('right')">
+                                <span class="btn-icon">📋</span>
+                                <span class="btn-text">RIGHT CLICK</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- APP 10: TELEMETRY & CONNECTION STATUS DASHBOARD -->
             <section class="stage-view" id="stage-status">
                 <div class="stage-header">
                     <div class="stage-title-wrap">
@@ -982,6 +1096,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=1.4.2"></script>
+    <script src="app.js?v=1.5.0"></script>
 </body>
 </html>

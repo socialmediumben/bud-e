@@ -21,6 +21,7 @@ window.addEventListener('DOMContentLoaded', () => {
     initDragDropAndPaste();
     initHandoffPreview();
     initWorkspaceSystem();
+    initDeckInput();
     
     // Initial fetches
     console.log("[BUD-E HUD] Touch Deck Engine initializing...");
@@ -1187,7 +1188,7 @@ async function captureViewport() {
 // ==========================================================================
 
 const DEFAULT_WORKSPACE_CONFIG = {
-    version: "1.4.2",
+    version: "1.5.0",
     activeModule: "build",
     lastActiveWidgets: {
         "build": "cad",
@@ -1212,7 +1213,7 @@ const DEFAULT_WORKSPACE_CONFIG = {
             id: "buttons",
             name: "BUTTONS",
             icon: "🎛️",
-            widgets: ["macros", "media", "clipboard"]
+            widgets: ["macros", "deckinput", "media", "clipboard"]
         },
         {
             id: "system",
@@ -1228,6 +1229,7 @@ const DEFAULT_WORKSPACE_CONFIG = {
         "cam": { name: "DESK CAM", icon: "📹", stageId: "stage-camera" },
         "notepad": { name: "NOTEPAD", icon: "📝", stageId: "stage-notepad" },
         "macros": { name: "MACRO KEYPAD", icon: "⌨️", stageId: "stage-macros" },
+        "deckinput": { name: "KEY & TRACK", icon: "⌨️", stageId: "stage-deckinput" },
         "media": { name: "MEDIA", icon: "🎵", stageId: "stage-media" },
         "clipboard": { name: "CLIP", icon: "📋", stageId: "stage-clipboard" },
         "status": { name: "STATUS", icon: "📊", stageId: "stage-status" },
@@ -1244,10 +1246,15 @@ function loadWorkspaceConfig() {
         const stored = localStorage.getItem('bude_workspace_config');
         if (stored) {
             const parsed = JSON.parse(stored);
-            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0" || parsed.version === "1.4.2") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
+            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0" || parsed.version === "1.4.2" || parsed.version === "1.5.0") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
                 workspaceConfig = parsed;
-                workspaceConfig.version = "1.4.2";
+                workspaceConfig.version = "1.5.0";
                 workspaceConfig.widgetRegistry = { ...DEFAULT_WORKSPACE_CONFIG.widgetRegistry, ...(workspaceConfig.widgetRegistry || {}) };
+                // Ensure deckinput is included in buttons module
+                const btnMod = workspaceConfig.modules.find(m => m.id === 'buttons');
+                if (btnMod && !btnMod.widgets.includes('deckinput')) {
+                    btnMod.widgets.splice(1, 0, 'deckinput');
+                }
                 return;
             }
         }
@@ -3507,4 +3514,381 @@ window.addEventListener('keydown', (e) => {
         }
     }
 });
+
+// ==========================================================================
+// VIRTUAL KEYBOARD & TRACKPAD ENGINE (BUD-E v1.5.0)
+// ==========================================================================
+
+let currentKeyboardMode = 'qwerty';
+let activeModifiers = new Set();
+let trackpadSensitivity = 1.2;
+let isDragLockActive = false;
+let isTrackpadTracking = false;
+let trackpadStartPos = { x: 0, y: 0 };
+let lastTrackPos = { x: 0, y: 0 };
+let trackpadStartTime = 0;
+let trackpadHasMoved = false;
+let accumulatedMouseDelta = { dx: 0, dy: 0 };
+let mouseDispatchPending = false;
+let isScrollTracking = false;
+let lastScrollY = 0;
+
+function playDeckClickSound(freq = 950, dur = 0.04) {
+    try {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+    } catch (e) {}
+}
+
+async function sendDeckInput(payload) {
+    try {
+        await fetch(`${API_BASE}/system/input`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+    } catch (e) {
+        console.warn("[DECK INPUT] API send failed:", e);
+    }
+}
+
+function initDeckInput() {
+    renderKeyboardMatrices();
+    setupTrackpadInteraction();
+    setupScrollZoneInteraction();
+    
+    // Load persisted sensitivity
+    const savedSens = localStorage.getItem('bude_trackpad_sens');
+    if (savedSens) {
+        setTrackpadSensitivity(parseFloat(savedSens));
+    }
+}
+
+function setKeyboardMode(mode) {
+    currentKeyboardMode = mode;
+    ['qwerty', 'numpad', 'shortcuts'].forEach(m => {
+        const tab = document.getElementById(`tab-input-${m}`);
+        const mat = document.getElementById(`kb-matrix-${m}`);
+        if (tab) tab.classList.toggle('active', m === mode);
+        if (mat) mat.style.display = (m === mode) ? 'flex' : 'none';
+    });
+    playDeckClickSound(1100, 0.03);
+}
+
+function toggleModifier(mod) {
+    const btn = document.getElementById(`mod-${mod}`);
+    if (activeModifiers.has(mod)) {
+        activeModifiers.delete(mod);
+        if (btn) btn.classList.remove('active');
+        sendDeckInput({ type: 'keyboard', action: 'key_up', params: { key: mod } });
+    } else {
+        activeModifiers.add(mod);
+        if (btn) btn.classList.add('active');
+        sendDeckInput({ type: 'keyboard', action: 'key_down', params: { key: mod } });
+    }
+    playDeckClickSound(800, 0.05);
+}
+
+function clearModifiers() {
+    activeModifiers.forEach(mod => {
+        sendDeckInput({ type: 'keyboard', action: 'key_up', params: { key: mod } });
+        const btn = document.getElementById(`mod-${mod}`);
+        if (btn) btn.classList.remove('active');
+    });
+    activeModifiers.clear();
+}
+
+function sendKeyTap(key) {
+    playDeckClickSound(1000, 0.04);
+    const mods = Array.from(activeModifiers);
+    sendDeckInput({
+        type: 'keyboard',
+        action: 'tap',
+        params: { key: key, modifiers: mods }
+    });
+    // Auto-release Shift after tapping a character
+    if (activeModifiers.has('shift')) {
+        toggleModifier('shift');
+    }
+}
+
+function sendDirectTextInput() {
+    const input = document.getElementById('deckinput-text-input');
+    if (!input || !input.value) return;
+    const txt = input.value;
+    playDeckClickSound(1200, 0.06);
+    sendDeckInput({
+        type: 'keyboard',
+        action: 'text',
+        params: { text: txt }
+    });
+    showNotification(`DISPATCHED TEXT: "${txt.substring(0, 20)}${txt.length > 20 ? '...' : ''}"`);
+    input.value = '';
+}
+
+function clearDirectTextInput() {
+    const input = document.getElementById('deckinput-text-input');
+    if (input) input.value = '';
+}
+
+function renderKeyboardMatrices() {
+    // 1. QWERTY Matrix
+    const qwertyRows = [
+        ['`', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 'bksp'],
+        ['tab', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\\'],
+        ['capslock', 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', "'", 'enter'],
+        ['shift', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 'up', 'del'],
+        ['ctrl', 'win', 'alt', 'space', 'left', 'down', 'right']
+    ];
+
+    const qwertyContainer = document.getElementById('kb-matrix-qwerty');
+    if (qwertyContainer) {
+        qwertyContainer.innerHTML = qwertyRows.map(row => {
+            const keys = row.map(k => {
+                let label = k.toUpperCase();
+                let cls = 'cyber-key';
+                let clickHandler = `sendKeyTap('${k}')`;
+                if (k === 'space') { label = 'SPACE'; cls += ' key-space key-action'; }
+                else if (k === 'enter') { label = 'ENTER ⏎'; cls += ' key-wide key-accent'; }
+                else if (k === 'bksp') { label = '⌫'; cls += ' key-wide key-action'; }
+                else if (k === 'tab') { label = 'TAB ⇥'; cls += ' key-wide'; }
+                else if (k === 'shift') { label = '⇧ SHIFT'; cls += ' key-wide'; clickHandler = `toggleModifier('shift')`; }
+                else if (k === 'ctrl') { label = 'CTRL'; cls += ' key-wide'; clickHandler = `toggleModifier('ctrl')`; }
+                else if (k === 'alt') { label = 'ALT'; cls += ' key-wide'; clickHandler = `toggleModifier('alt')`; }
+                else if (k === 'win') { label = '⊞'; cls += ' key-wide'; clickHandler = `toggleModifier('win')`; }
+                else if (k === 'capslock') { label = 'CAPS'; cls += ' key-wide'; }
+                else if (k === 'up') label = '▲';
+                else if (k === 'down') label = '▼';
+                else if (k === 'left') label = '◀';
+                else if (k === 'right') label = '▶';
+                return `<button class="${cls}" onclick="${clickHandler}">${label}</button>`;
+            }).join('');
+            return `<div class="kb-row">${keys}</div>`;
+        }).join('');
+    }
+
+    // 2. Numpad CAD Matrix
+    const numpadContainer = document.getElementById('kb-matrix-numpad');
+    if (numpadContainer) {
+        const numKeys = [
+            { k: 'esc', l: 'ESC', cls: 'key-action' },
+            { k: 'clear', l: 'CLEAR', cls: 'key-action', click: 'clearDirectTextInput()' },
+            { k: 'bksp', l: '⌫', cls: 'key-action' },
+            { k: '/', l: '÷' },
+            { k: '7', l: '7' }, { k: '8', l: '8' }, { k: '9', l: '9' }, { k: '*', l: '×' },
+            { k: '4', l: '4' }, { k: '5', l: '5' }, { k: '6', l: '6' }, { k: '-', l: '−' },
+            { k: '1', l: '1' }, { k: '2', l: '2' }, { k: '3', l: '3' }, { k: '+', l: '+' },
+            { k: '0', l: '0' }, { k: '.', l: '.' },
+            { k: 'text:mm', l: 'mm', cls: 'key-action', click: "sendDeckInput({type:'keyboard',action:'text',params:{text:'mm'}})" },
+            { k: 'enter', l: 'ENTER ⏎', cls: 'key-accent' }
+        ];
+        numpadContainer.innerHTML = `<div class="numpad-grid">${numKeys.map(item => {
+            const click = item.click || `sendKeyTap('${item.k}')`;
+            return `<button class="cyber-key ${item.cls || ''}" onclick="${click}">${item.l}</button>`;
+        }).join('')}</div>`;
+    }
+
+    // 3. Shortcuts Matrix
+    const shortcutsContainer = document.getElementById('kb-matrix-shortcuts');
+    if (shortcutsContainer) {
+        const shortcutList = [
+            { l: 'UNDO', sub: 'Ctrl + Z', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'z',modifiers:['ctrl']}})" },
+            { l: 'REDO', sub: 'Ctrl + Y', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'y',modifiers:['ctrl']}})" },
+            { l: 'SAVE', sub: 'Ctrl + S', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'s',modifiers:['ctrl']}})" },
+            { l: 'COPY', sub: 'Ctrl + C', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'c',modifiers:['ctrl']}})" },
+            { l: 'PASTE', sub: 'Ctrl + V', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'v',modifiers:['ctrl']}})" },
+            { l: 'SELECT ALL', sub: 'Ctrl + A', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'a',modifiers:['ctrl']}})" },
+            { l: 'SWITCH APP', sub: 'Alt + Tab', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'tab',modifiers:['alt']}})" },
+            { l: 'DESKTOP', sub: 'Win + D', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'d',modifiers:['win']}})" },
+            { l: 'SCREEN SNIP', sub: 'Win+Shift+S', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'s',modifiers:['win','shift']}})" },
+            { l: 'FUSION EXTRUDE', sub: 'Key: E', click: "sendKeyTap('e')" },
+            { l: 'FUSION SKETCH', sub: 'Key: S', click: "sendKeyTap('s')" },
+            { l: 'CAD 3D ORBIT', sub: 'Shift + Mid Click', click: "sendDeckInput({type:'keyboard',action:'tap',params:{key:'shift'}}); sendDeckInput({type:'mouse',action:'click',params:{button:'middle'}})" }
+        ];
+        shortcutsContainer.innerHTML = `<div class="shortcuts-grid">${shortcutList.map(item => {
+            return `<button class="cyber-key key-action" onclick="${item.click}"><span class="key-maintext">${item.l}</span><span class="key-subtext">${item.sub}</span></button>`;
+        }).join('')}</div>`;
+    }
+}
+
+function setTrackpadSensitivity(val) {
+    trackpadSensitivity = val;
+    localStorage.setItem('bude_trackpad_sens', val.toString());
+    document.querySelectorAll('.sens-pill').forEach(btn => {
+        btn.classList.toggle('active', parseFloat(btn.dataset.sens) === val);
+    });
+    playDeckClickSound(1200, 0.03);
+}
+
+function setupTrackpadInteraction() {
+    const pad = document.getElementById('deckinput-trackpad');
+    const ripple = document.getElementById('trackpad-touch-ripple');
+    if (!pad) return;
+
+    pad.addEventListener('pointerdown', (e) => {
+        isTrackpadTracking = true;
+        pad.classList.add('tracking-active');
+        trackpadStartPos = { x: e.clientX, y: e.clientY };
+        lastTrackPos = { x: e.clientX, y: e.clientY };
+        trackpadStartTime = Date.now();
+        trackpadHasMoved = false;
+        accumulatedMouseDelta = { dx: 0, dy: 0 };
+        pad.setPointerCapture(e.pointerId);
+
+        if (ripple) {
+            const rect = pad.getBoundingClientRect();
+            ripple.style.left = `${e.clientX - rect.left}px`;
+            ripple.style.top = `${e.clientY - rect.top}px`;
+            ripple.classList.add('active');
+        }
+    });
+
+    pad.addEventListener('pointermove', (e) => {
+        if (!isTrackpadTracking) return;
+        const rawDx = e.clientX - lastTrackPos.x;
+        const rawDy = e.clientY - lastTrackPos.y;
+        lastTrackPos = { x: e.clientX, y: e.clientY };
+
+        if (Math.hypot(e.clientX - trackpadStartPos.x, e.clientY - trackpadStartPos.y) > 4) {
+            trackpadHasMoved = true;
+            if (ripple) ripple.classList.remove('active');
+        }
+
+        const dist = Math.hypot(rawDx, rawDy);
+        const accel = dist > 18 ? 1.4 : (dist > 8 ? 1.15 : 1.0);
+        accumulatedMouseDelta.dx += rawDx * trackpadSensitivity * accel;
+        accumulatedMouseDelta.dy += rawDy * trackpadSensitivity * accel;
+
+        if (!mouseDispatchPending) {
+            mouseDispatchPending = true;
+            requestAnimationFrame(flushMouseDelta);
+        }
+    });
+
+    const endTrack = (e) => {
+        if (!isTrackpadTracking) return;
+        isTrackpadTracking = false;
+        pad.classList.remove('tracking-active');
+        try { pad.releasePointerCapture(e.pointerId); } catch(err) {}
+        if (ripple) ripple.classList.remove('active');
+
+        const elapsed = Date.now() - trackpadStartTime;
+        if (!trackpadHasMoved && elapsed < 260) {
+            // Tap recognized as Left Click
+            playDeckClickSound(1050, 0.05);
+            sendDeckInput({
+                type: 'mouse',
+                action: 'click',
+                params: { button: 'left', type: 'click' }
+            });
+            if (ripple) {
+                ripple.classList.add('active');
+                setTimeout(() => ripple.classList.remove('active'), 180);
+            }
+        }
+    };
+
+    pad.addEventListener('pointerup', endTrack);
+    pad.addEventListener('pointercancel', endTrack);
+}
+
+function flushMouseDelta() {
+    if (accumulatedMouseDelta.dx !== 0 || accumulatedMouseDelta.dy !== 0) {
+        const dx = accumulatedMouseDelta.dx;
+        const dy = accumulatedMouseDelta.dy;
+        accumulatedMouseDelta = { dx: 0, dy: 0 };
+        sendDeckInput({
+            type: 'mouse',
+            action: 'move',
+            params: { dx, dy }
+        });
+    }
+    mouseDispatchPending = false;
+}
+
+function setupScrollZoneInteraction() {
+    const scrollZone = document.getElementById('deckinput-scroll-zone');
+    if (!scrollZone) return;
+
+    scrollZone.addEventListener('pointerdown', (e) => {
+        isScrollTracking = true;
+        scrollZone.classList.add('scrolling-active');
+        lastScrollY = e.clientY;
+        scrollZone.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+    });
+
+    scrollZone.addEventListener('pointermove', (e) => {
+        if (!isScrollTracking) return;
+        const dy = e.clientY - lastScrollY;
+        if (Math.abs(dy) >= 6) {
+            lastScrollY = e.clientY;
+            const scrollDelta = dy > 0 ? -120 : 120;
+            sendDeckInput({
+                type: 'mouse',
+                action: 'scroll',
+                params: { delta: scrollDelta }
+            });
+            playDeckClickSound(1400, 0.02);
+        }
+        e.stopPropagation();
+    });
+
+    const endScroll = (e) => {
+        if (!isScrollTracking) return;
+        isScrollTracking = false;
+        scrollZone.classList.remove('scrolling-active');
+        try { scrollZone.releasePointerCapture(e.pointerId); } catch(err) {}
+        e.stopPropagation();
+    };
+
+    scrollZone.addEventListener('pointerup', endScroll);
+    scrollZone.addEventListener('pointercancel', endScroll);
+}
+
+function onMouseBtnDown(button) {
+    playDeckClickSound(850, 0.04);
+    const btn = document.getElementById(`btn-mouse-${button}`);
+    if (btn) btn.classList.add('btn-pressed');
+    sendDeckInput({
+        type: 'mouse',
+        action: 'click',
+        params: { button: button, type: 'down' }
+    });
+}
+
+function onMouseBtnUp(button) {
+    const btn = document.getElementById(`btn-mouse-${button}`);
+    if (btn) btn.classList.remove('btn-pressed');
+    sendDeckInput({
+        type: 'mouse',
+        action: 'click',
+        params: { button: button, type: 'up' }
+    });
+}
+
+function toggleDragLock() {
+    isDragLockActive = !isDragLockActive;
+    const btn = document.getElementById('btn-drag-lock');
+    const lbl = document.getElementById('drag-lock-label');
+    if (btn) btn.classList.toggle('locked', isDragLockActive);
+    if (lbl) lbl.innerText = isDragLockActive ? "DRAG LOCK: ON" : "DRAG LOCK: OFF";
+    playDeckClickSound(isDragLockActive ? 1200 : 700, 0.08);
+
+    sendDeckInput({
+        type: 'mouse',
+        action: 'click',
+        params: { button: 'left', type: isDragLockActive ? 'down' : 'up' }
+    });
+    showNotification(isDragLockActive ? "MOUSE DRAG LOCKED (LEFT BUTTON HELD)" : "MOUSE DRAG RELEASED");
+}
+
 

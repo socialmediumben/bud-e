@@ -2,10 +2,10 @@ param(
     [string]$ProjectDir = (Join-Path $PSScriptRoot "..")
 )
 
-$Host.UI.RawUI.WindowTitle = "BUD-E // WORKSHOP INSTALLER [v1.4.2]"
+$Host.UI.RawUI.WindowTitle = "BUD-E // WORKSHOP INSTALLER [v1.5.0]"
 
 Write-Host "==============================================================================" -ForegroundColor Cyan
-Write-Host "       BUD-E // CYBERNETIC WORKSHOP ASSISTANT - ONE-CLICK SETUP [v1.4.2]" -ForegroundColor Cyan
+Write-Host "       BUD-E // CYBERNETIC WORKSHOP ASSISTANT - ONE-CLICK SETUP [v1.5.0]" -ForegroundColor Cyan
 Write-Host "==============================================================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "[*] Analyzing system environment..." -ForegroundColor Yellow

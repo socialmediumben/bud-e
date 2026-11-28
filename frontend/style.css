@@ -3365,3 +3365,461 @@ body.cyber-body {
     outline: none;
     max-width: 160px;
 }
+
+/* ==========================================================================
+   APP 10: VIRTUAL KEYBOARD & TRACKPAD STAGE (PORTRAIT DUAL-DECK INPUT)
+   ========================================================================== */
+
+.deckinput-mode-tabs {
+    display: flex;
+    gap: 4px;
+}
+
+.deckinput-stage-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    height: 100%;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+/* Common Section */
+.deckinput-section {
+    background: rgba(4, 14, 32, 0.7);
+    border: 1px solid rgba(0, 240, 255, 0.2);
+    border-radius: 4px;
+    padding: 8px;
+    box-sizing: border-box;
+}
+
+/* TOP REGION: KEYBOARD */
+.deckinput-keyboard-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.deckinput-quicksend-bar {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.deckinput-quicksend-bar input {
+    flex: 1;
+    background: rgba(2, 8, 20, 0.85);
+    border: 1px solid var(--border-cyan);
+    border-radius: 3px;
+    color: #FFF;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 5px 8px;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.deckinput-quicksend-bar input:focus {
+    border-color: var(--accent-green);
+    box-shadow: 0 0 8px rgba(0, 255, 136, 0.4);
+}
+
+.deckinput-modifiers-bar {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed rgba(0, 240, 255, 0.15);
+}
+
+.cyber-modifier-btn {
+    background: rgba(10, 25, 50, 0.6);
+    border: 1px solid rgba(0, 240, 255, 0.3);
+    color: #8EB7E0;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: bold;
+    padding: 4px 8px;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    user-select: none;
+}
+
+.cyber-modifier-btn:hover {
+    border-color: var(--border-cyan);
+    color: #FFF;
+}
+
+.cyber-modifier-btn.active {
+    background: rgba(0, 240, 255, 0.25);
+    border-color: var(--border-cyan);
+    color: var(--border-cyan);
+    box-shadow: 0 0 8px rgba(0, 240, 255, 0.5);
+}
+
+.keyboard-matrix-container {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+}
+
+.kb-row {
+    display: flex;
+    gap: 4px;
+    width: 100%;
+}
+
+.cyber-key {
+    flex: 1;
+    height: 36px;
+    background: rgba(8, 22, 46, 0.85);
+    border: 1px solid rgba(0, 240, 255, 0.25);
+    border-radius: 3px;
+    color: #E2F1FF;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    transition: all 0.1s ease;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+
+.cyber-key:hover {
+    background: rgba(0, 240, 255, 0.15);
+    border-color: var(--border-cyan);
+    color: #FFF;
+}
+
+.cyber-key:active, .cyber-key.pressed {
+    background: rgba(0, 255, 136, 0.3);
+    border-color: var(--accent-green);
+    color: var(--accent-green);
+    transform: translateY(2px);
+    box-shadow: 0 0 10px rgba(0, 255, 136, 0.6);
+}
+
+.cyber-key.key-wide { flex: 1.5; font-size: 10px; }
+.cyber-key.key-xwide { flex: 2.0; font-size: 10px; }
+.cyber-key.key-space { flex: 4.0; font-size: 11px; }
+.cyber-key.key-action {
+    background: rgba(0, 240, 255, 0.12);
+    border-color: var(--border-cyan);
+    color: var(--border-cyan);
+}
+.cyber-key.key-accent {
+    background: rgba(0, 255, 136, 0.15);
+    border-color: var(--accent-green);
+    color: var(--accent-green);
+}
+
+/* Numpad CAD Grid */
+.numpad-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+}
+
+.numpad-grid .cyber-key {
+    height: 44px;
+    font-size: 16px;
+}
+
+/* Shortcuts Grid */
+.shortcuts-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+}
+
+.shortcuts-grid .cyber-key {
+    height: 42px;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+}
+
+.shortcuts-grid .key-subtext {
+    font-size: 8px;
+    color: #6C92BF;
+    font-weight: normal;
+}
+
+/* DIVIDER */
+.deckinput-divider {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    background: rgba(2, 8, 20, 0.8);
+    border: 1px solid rgba(0, 240, 255, 0.3);
+    border-radius: 4px;
+}
+
+.divider-label {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.divider-label .label-title {
+    color: var(--border-cyan);
+    font-family: var(--font-rajdhani);
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+}
+
+.divider-label .sub-label {
+    font-size: 9px;
+    color: #6C92BF;
+    font-family: var(--font-mono);
+}
+
+.trackpad-sens-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.sens-pill {
+    background: rgba(8, 20, 42, 0.8);
+    border: 1px solid rgba(0, 240, 255, 0.25);
+    color: #8EB7E0;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    padding: 2px 6px;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.sens-pill:hover {
+    border-color: var(--border-cyan);
+    color: #FFF;
+}
+
+.sens-pill.active {
+    background: rgba(0, 240, 255, 0.25);
+    border-color: var(--border-cyan);
+    color: var(--border-cyan);
+    font-weight: bold;
+}
+
+/* BOTTOM REGION: TRACKPAD */
+.deckinput-trackpad-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+    min-height: 260px;
+}
+
+.trackpad-touch-surface {
+    position: relative;
+    flex: 1;
+    min-height: 200px;
+    background: 
+        radial-gradient(circle at center, rgba(0, 240, 255, 0.04) 0%, transparent 70%),
+        repeating-linear-gradient(0deg, transparent, transparent 19px, rgba(0, 240, 255, 0.03) 20px),
+        repeating-linear-gradient(90deg, transparent, transparent 19px, rgba(0, 240, 255, 0.03) 20px),
+        rgba(3, 10, 24, 0.95);
+    border: 1.5px solid var(--border-cyan);
+    border-radius: 6px;
+    cursor: crosshair;
+    user-select: none;
+    touch-action: none;
+    overflow: hidden;
+    box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.6);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.trackpad-touch-surface.tracking-active {
+    border-color: var(--accent-green);
+    box-shadow: inset 0 0 25px rgba(0, 255, 136, 0.15), 0 0 10px rgba(0, 255, 136, 0.3);
+}
+
+.trackpad-hud-overlay {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+    opacity: 0.35;
+    transition: opacity 0.3s ease;
+}
+
+.trackpad-touch-surface.tracking-active .trackpad-hud-overlay {
+    opacity: 0.1;
+}
+
+.hud-crosshair {
+    width: 28px;
+    height: 28px;
+    border: 1px dashed var(--border-cyan);
+    border-radius: 50%;
+    position: relative;
+}
+
+.hud-crosshair::before, .hud-crosshair::after {
+    content: '';
+    position: absolute;
+    background: var(--border-cyan);
+}
+
+.hud-crosshair::before {
+    top: 50%; left: -6px; right: -6px; height: 1px; transform: translateY(-50%);
+}
+.hud-crosshair::after {
+    left: 50%; top: -6px; bottom: -6px; width: 1px; transform: translateX(-50%);
+}
+
+.hud-guide-text {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--border-cyan);
+    letter-spacing: 1px;
+}
+
+/* Scroll Zone Strip */
+.trackpad-scroll-zone {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 44px;
+    background: rgba(0, 240, 255, 0.05);
+    border-left: 1px dashed rgba(0, 240, 255, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: ns-resize;
+    user-select: none;
+    touch-action: none;
+    transition: background 0.2s ease;
+}
+
+.trackpad-scroll-zone:hover, .trackpad-scroll-zone.scrolling-active {
+    background: rgba(0, 240, 255, 0.15);
+    border-left-color: var(--border-cyan);
+}
+
+.scroll-tag {
+    font-family: var(--font-mono);
+    font-size: 8px;
+    color: #6C92BF;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    letter-spacing: 1px;
+    pointer-events: none;
+}
+
+/* Touch Ripple */
+.touch-ripple {
+    position: absolute;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 2px solid var(--accent-green);
+    background: rgba(0, 255, 136, 0.2);
+    transform: translate(-50%, -50%) scale(0);
+    pointer-events: none;
+    opacity: 0;
+    transition: transform 0.2s ease-out, opacity 0.2s ease-out;
+}
+
+.touch-ripple.active {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+}
+
+/* Mouse Click Buttons Bar */
+.trackpad-click-bar {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+}
+
+.cyber-mouse-btn {
+    flex: 1;
+    height: 48px;
+    background: rgba(8, 22, 46, 0.85);
+    border: 1px solid rgba(0, 240, 255, 0.3);
+    border-radius: 4px;
+    color: #E2F1FF;
+    font-family: var(--font-rajdhani);
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    transition: all 0.15s ease;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.cyber-mouse-btn:hover {
+    border-color: var(--border-cyan);
+    background: rgba(0, 240, 255, 0.15);
+    color: #FFF;
+    transform: translateY(-1px);
+}
+
+.cyber-mouse-btn:active, .cyber-mouse-btn.btn-pressed {
+    background: rgba(0, 255, 136, 0.25) !important;
+    border-color: var(--accent-green) !important;
+    color: var(--accent-green) !important;
+    transform: translateY(1px);
+    box-shadow: 0 0 12px rgba(0, 255, 136, 0.5);
+}
+
+.btn-left-click {
+    flex: 1.4;
+    border-color: rgba(0, 240, 255, 0.5);
+}
+
+.btn-middle-click {
+    flex: 1.1;
+    border-color: rgba(255, 179, 0, 0.4);
+    color: #FFDE80;
+}
+
+.btn-drag-lock.locked {
+    background: rgba(255, 45, 85, 0.25) !important;
+    border-color: #FF2D55 !important;
+    color: #FF2D55 !important;
+    box-shadow: 0 0 10px rgba(255, 45, 85, 0.6);
+}
+
+.btn-right-click {
+    flex: 1.1;
+}
+
+.cyber-mouse-btn .btn-icon {
+    font-size: 13px;
+}
+
+.cyber-mouse-btn .btn-text {
+    font-size: 10px;
+    font-family: var(--font-mono);
+}
+
