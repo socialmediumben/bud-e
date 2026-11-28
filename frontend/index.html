@@ -504,6 +504,11 @@
                         <span class="stage-title">HOT KEY MACRO KEYPAD</span>
                     </div>
                     <div class="stage-actions">
+                        <div class="target-app-selector">
+                            <span class="target-label">KEY TARGET:</span>
+                            <button class="cyber-mini-btn active" id="macro-target-fusion" onclick="setMacroTarget('fusion')" title="Dispatch keystrokes directly to Autodesk Fusion 360 on 43-inch TV">📐 FUSION 360</button>
+                            <button class="cyber-mini-btn" id="macro-target-active" onclick="setMacroTarget('active')" title="Dispatch keystrokes to whatever program was active before touching the touch deck">🪟 ACTIVE APP</button>
+                        </div>
                         <span class="pulse-tag">DECK READY</span>
                     </div>
                 </div>
@@ -623,6 +628,11 @@
                         <span class="stage-title">VIRTUAL KEYBOARD & TRACKPAD</span>
                     </div>
                     <div class="stage-actions">
+                        <div class="target-app-selector">
+                            <span class="target-label">KEY TARGET:</span>
+                            <button class="cyber-mini-btn active" id="deckinput-target-fusion" onclick="setDeckInputTarget('fusion')" title="Send keys to Autodesk Fusion 360 directly">📐 FUSION 360</button>
+                            <button class="cyber-mini-btn" id="deckinput-target-active" onclick="setDeckInputTarget('active')" title="Send keys to whatever program was active before touching deck">🪟 ACTIVE APP</button>
+                        </div>
                         <div class="deckinput-mode-tabs">
                             <button class="cyber-mini-btn active" id="tab-input-qwerty" onclick="setKeyboardMode('qwerty')">🔤 QWERTY</button>
                             <button class="cyber-mini-btn" id="tab-input-numpad" onclick="setKeyboardMode('numpad')">🔢 NUMPAD (CAD)</button>

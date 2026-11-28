@@ -295,6 +295,124 @@ VK_MAP = {
     'f7': 0x76, 'f8': 0x77, 'f9': 0x78, 'f10': 0x79, 'f11': 0x7A, 'f12': 0x7B,
 }
 
+# --- Active External Window Tracking & Target Focus Engine ---
+last_external_active_hwnd = 0
+last_external_active_title = ""
+
+def get_window_title(hwnd: int) -> str:
+    """Gets the window text/title for a given HWND."""
+    try:
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length > 0:
+            buff = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buff, length + 1)
+            return buff.value
+    except Exception:
+        pass
+    return ""
+
+def get_fusion_window_hwnd() -> int:
+    """Finds the main Autodesk Fusion 360 window on the desktop."""
+    try:
+        hDesk = user32.OpenDesktopW('default', 0, False, 0x10000000)
+        if not hDesk:
+            return 0
+        user32.SetThreadDesktop(hDesk)
+        found = [0]
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def cb(hwnd, lp):
+            if user32.IsWindowVisible(hwnd):
+                t = get_window_title(hwnd)
+                if 'Autodesk Fusion' in t and 'Loading' not in t:
+                    found[0] = hwnd
+                    return False
+            return True
+        user32.EnumDesktopWindows(hDesk, WNDENUMPROC(cb), 0)
+        user32.CloseDesktop(hDesk)
+        return found[0]
+    except Exception as e:
+        print(f"[FOCUS] Error finding Fusion window: {e}", flush=True)
+        return 0
+
+def focus_window(target_hwnd: int) -> bool:
+    """Reliably brings any target window to the foreground, attaching thread input if needed."""
+    try:
+        if not target_hwnd or not user32.IsWindow(target_hwnd):
+            return False
+        hDesk = user32.OpenDesktopW('default', 0, False, 0x10000000)
+        if hDesk:
+            user32.SetThreadDesktop(hDesk)
+            
+        fg = user32.GetForegroundWindow()
+        if fg == target_hwnd:
+            return True
+            
+        fg_tid = user32.GetWindowThreadProcessId(fg, None)
+        my_tid = kernel32.GetCurrentThreadId()
+        
+        if fg_tid != my_tid:
+            user32.AttachThreadInput(my_tid, fg_tid, True)
+            
+        user32.ShowWindow(target_hwnd, 9) # SW_RESTORE
+        user32.BringWindowToTop(target_hwnd)
+        res = user32.SetForegroundWindow(target_hwnd)
+        
+        if fg_tid != my_tid:
+            user32.AttachThreadInput(my_tid, fg_tid, False)
+            
+        time.sleep(0.03) # 30ms for Windows window manager to complete focus transfer
+        return bool(res)
+    except Exception as e:
+        print(f"[FOCUS] Error focusing HWND {target_hwnd}: {e}", flush=True)
+        return False
+
+def ensure_target_focus(preferred_target: str = 'auto') -> bool:
+    """Restores focus to Fusion 360 or previous active external window before sending input."""
+    global last_external_active_hwnd
+    try:
+        hDesk = user32.OpenDesktopW('default', 0, False, 0x10000000)
+        if hDesk:
+            user32.SetThreadDesktop(hDesk)
+            
+        fg = user32.GetForegroundWindow()
+        fg_title = get_window_title(fg)
+        
+        if preferred_target == 'fusion':
+            fh = get_fusion_window_hwnd()
+            if fh:
+                return focus_window(fh)
+        
+        # If Bud-E itself is the foreground window (which happens upon touching the deck):
+        if 'BUD-E' in fg_title or 'Cybernetic' in fg_title or '127.0.0.1:8080' in fg_title:
+            if last_external_active_hwnd and user32.IsWindow(last_external_active_hwnd):
+                return focus_window(last_external_active_hwnd)
+            fh = get_fusion_window_hwnd()
+            if fh:
+                return focus_window(fh)
+        return True
+    except Exception as e:
+        print(f"[FOCUS] ensure_target_focus error: {e}", flush=True)
+        return False
+
+def active_window_tracker_loop():
+    """Background monitor continuously tracking the active window before the user touches Bud-E."""
+    global last_external_active_hwnd, last_external_active_title
+    while True:
+        try:
+            hDesk = user32.OpenDesktopW('default', 0, False, 0x10000000)
+            if hDesk:
+                user32.SetThreadDesktop(hDesk)
+                fg = user32.GetForegroundWindow()
+                if fg and user32.IsWindow(fg):
+                    t = get_window_title(fg)
+                    if t and 'BUD-E' not in t and 'Task Switching' not in t and 'Windows Input' not in t:
+                        last_external_active_hwnd = fg
+                        last_external_active_title = t
+                user32.CloseDesktop(hDesk)
+        except Exception:
+            pass
+        time.sleep(0.12)
+
 def dispatch_mouse_input(action: str, params: dict) -> bool:
     """Dispatches relative mouse movement, clicks, and wheel scrolling."""
     try:
@@ -330,9 +448,25 @@ def dispatch_mouse_input(action: str, params: dict) -> bool:
         print(f"[INPUT-MOUSE] Error in {action}: {e}", flush=True)
         return False
 
+FUSION_CAD_COMMANDS = {
+    'extrude': ('Extrude', ord('E')),
+    'sketch': ('SketchCreate', ord('S')),
+    'dimension': ('SketchDimension', ord('D')),
+    'fillet': ('FusionFilletEdgesCommand', ord('F')),
+    'press_pull': ('FusionPressPullCommand', ord('Q')),
+    'measure': ('MeasureCommand', ord('I')),
+    'fit_view': ('FitCommand', None),
+    'undo': ('UndoCommand', None),
+    'redo': ('RedoCommand', None),
+}
+
 def dispatch_keyboard_input(action: str, params: dict) -> bool:
-    """Dispatches virtual keystrokes, modifier combos, and text strings."""
+    """Dispatches virtual keystrokes, modifier combos, and text strings with automatic focus restoration."""
     try:
+        target = params.get('target', 'auto')
+        # Ensure the intended target window has focus before firing keys!
+        ensure_target_focus(target)
+
         if action == 'tap':
             key = str(params.get('key', ''))
             modifiers = params.get('modifiers', [])
@@ -346,12 +480,12 @@ def dispatch_keyboard_input(action: str, params: dict) -> bool:
             vk = VK_MAP.get(key.lower())
             if vk:
                 user32.keybd_event(vk, 0, 0, 0)
-                time.sleep(0.01)
+                time.sleep(0.015)
                 user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
             elif len(key) == 1:
                 code = ord(key)
                 user32.keybd_event(0, code, KEYEVENTF_UNICODE, 0)
-                time.sleep(0.01)
+                time.sleep(0.015)
                 user32.keybd_event(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0)
                 
             # 3. Release modifiers (in reverse order)
@@ -374,23 +508,26 @@ def dispatch_keyboard_input(action: str, params: dict) -> bool:
             for ch in text:
                 if ch == '\n':
                     user32.keybd_event(0x0D, 0, 0, 0)
+                    time.sleep(0.01)
                     user32.keybd_event(0x0D, 0, KEYEVENTF_KEYUP, 0)
                 elif ch == '\t':
                     user32.keybd_event(0x09, 0, 0, 0)
+                    time.sleep(0.01)
                     user32.keybd_event(0x09, 0, KEYEVENTF_KEYUP, 0)
                 else:
                     code = ord(ch)
                     user32.keybd_event(0, code, KEYEVENTF_UNICODE, 0)
+                    time.sleep(0.005)
                     user32.keybd_event(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0)
-                time.sleep(0.003)
+                time.sleep(0.005)
         return True
     except Exception as e:
         print(f"[INPUT-KEY] Error in {action}: {e}", flush=True)
         return False
 
 
-def dispatch_macro_key(macro: str) -> bool:
-    """Dispatches keyboard macros to active Windows app via Win32 keybd_event & WScript.Shell."""
+def dispatch_macro_key(macro: str, target: str = 'auto') -> bool:
+    """Dispatches macros via direct Fusion 360 socket API or Windows keystrokes with focus restoration."""
     VK_LWIN = 0x5B
     VK_CONTROL = 0x11
     VK_SHIFT = 0x10
@@ -400,7 +537,51 @@ def dispatch_macro_key(macro: str) -> bool:
     KEYEVENTF_KEYUP = 0x0002
 
     try:
-        if macro == 'snip':
+        # 1. Native Autodesk Fusion 360 CAD Commands
+        if macro in FUSION_CAD_COMMANDS:
+            cmd_name, fallback_key = FUSION_CAD_COMMANDS[macro]
+            # Bring Fusion 360 to the foreground
+            fh = get_fusion_window_hwnd()
+            if fh:
+                focus_window(fh)
+            
+            # Execute natively in Fusion 360 via socket
+            code = f"""
+cmd = ui.commandDefinitions.itemById('{cmd_name}')
+if cmd:
+    cmd.execute()
+    output = 'Executed {cmd_name}'
+else:
+    output = 'Command not found'
+"""
+            res = fusion_client.execute_code(code)
+            if res.get('status') == 'ok' and 'Executed' in str(res.get('output_var')):
+                print(f"[MACRO-FUSION] Direct socket API executed: {cmd_name}", flush=True)
+                return True
+            else:
+                print(f"[MACRO-FUSION] Socket fallback to keyboard: {res}", flush=True)
+                if fallback_key:
+                    user32.keybd_event(fallback_key, 0, 0, 0)
+                    time.sleep(0.02)
+                    user32.keybd_event(fallback_key, 0, KEYEVENTF_KEYUP, 0)
+                    return True
+                elif macro == 'undo':
+                    user32.keybd_event(VK_CONTROL, 0, 0, 0)
+                    user32.keybd_event(ord('Z'), 0, 0, 0)
+                    time.sleep(0.02)
+                    user32.keybd_event(ord('Z'), 0, KEYEVENTF_KEYUP, 0)
+                    user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+                    return True
+                elif macro == 'redo':
+                    user32.keybd_event(VK_CONTROL, 0, 0, 0)
+                    user32.keybd_event(ord('Y'), 0, 0, 0)
+                    time.sleep(0.02)
+                    user32.keybd_event(ord('Y'), 0, KEYEVENTF_KEYUP, 0)
+                    user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+                    return True
+
+        # 2. Windows OS Controls
+        elif macro == 'snip':
             user32.keybd_event(VK_LWIN, 0, 0, 0)
             user32.keybd_event(VK_SHIFT, 0, 0, 0)
             user32.keybd_event(ord('S'), 0, 0, 0)
@@ -408,18 +589,21 @@ def dispatch_macro_key(macro: str) -> bool:
             user32.keybd_event(ord('S'), 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+            return True
         elif macro == 'task_view':
             user32.keybd_event(VK_LWIN, 0, 0, 0)
             user32.keybd_event(VK_TAB, 0, 0, 0)
             time.sleep(0.05)
             user32.keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+            return True
         elif macro == 'show_desktop':
             user32.keybd_event(VK_LWIN, 0, 0, 0)
             user32.keybd_event(ord('D'), 0, 0, 0)
             time.sleep(0.05)
             user32.keybd_event(ord('D'), 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+            return True
         elif macro == 'desktop_left':
             user32.keybd_event(VK_CONTROL, 0, 0, 0)
             user32.keybd_event(VK_LWIN, 0, 0, 0)
@@ -428,6 +612,7 @@ def dispatch_macro_key(macro: str) -> bool:
             user32.keybd_event(VK_LEFT, 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+            return True
         elif macro == 'desktop_right':
             user32.keybd_event(VK_CONTROL, 0, 0, 0)
             user32.keybd_event(VK_LWIN, 0, 0, 0)
@@ -436,10 +621,13 @@ def dispatch_macro_key(macro: str) -> bool:
             user32.keybd_event(VK_RIGHT, 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+            return True
         else:
+            # Restore focus to external window before sending generic macro
+            ensure_target_focus(target)
             cmd = f"(New-Object -ComObject WScript.Shell).SendKeys('{macro}')"
             subprocess.run(['powershell', '-NoProfile', '-Command', cmd], timeout=1.5, capture_output=True)
-        return True
+            return True
     except Exception as e:
         print(f"[MACRO] Error dispatching '{macro}': {e}", flush=True)
         return False
@@ -837,8 +1025,9 @@ output = 'Camera reoriented to {preset}'
 
         elif path == '/api/system/macro':
             macro = req_data.get('macro', '')
-            print(f"[MACRO] Dispatching macro action: {macro}", flush=True)
-            res = dispatch_macro_key(macro)
+            target = req_data.get('target', 'auto')
+            print(f"[MACRO] Dispatching macro action: {macro} (Target: {target})", flush=True)
+            res = dispatch_macro_key(macro, target=target)
             self._send_json({'status': 'ok', 'macro': macro, 'result': res})
 
         elif path == '/api/vision/capture':
@@ -894,6 +1083,10 @@ def run_server():
     # Start clipboard listener thread
     t = threading.Thread(target=clipboard_monitor_loop, daemon=True)
     t.start()
+
+    # Start active window tracker thread
+    t_win = threading.Thread(target=active_window_tracker_loop, daemon=True)
+    t_win.start()
 
     server = ThreadingHTTPServer(('0.0.0.0', 8080), BudEHandler)
     local_ip = get_primary_local_ip()

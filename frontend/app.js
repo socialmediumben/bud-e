@@ -1490,9 +1490,26 @@ function resetWorkspaceConfigToDefaults() {
     showNotification("WORKSPACE RESET TO FACTORY DEFAULTS");
 }
 
+let currentMacroTarget = 'fusion';
+let currentDeckInputTarget = 'fusion';
+
+function setMacroTarget(target) {
+    currentMacroTarget = target;
+    document.getElementById('macro-target-fusion')?.classList.toggle('active', target === 'fusion');
+    document.getElementById('macro-target-active')?.classList.toggle('active', target === 'active');
+    showNotification(`KEYPAD TARGET: ${target === 'fusion' ? 'AUTODESK FUSION 360' : 'ACTIVE WINDOW'}`);
+}
+
+function setDeckInputTarget(target) {
+    currentDeckInputTarget = target;
+    document.getElementById('deckinput-target-fusion')?.classList.toggle('active', target === 'fusion');
+    document.getElementById('deckinput-target-active')?.classList.toggle('active', target === 'active');
+    showNotification(`KEYBOARD TARGET: ${target === 'fusion' ? 'AUTODESK FUSION 360' : 'ACTIVE WINDOW'}`);
+}
+
 // Macro Execution
 function triggerMacro(action) {
-    showNotification(`MACRO: ${action.toUpperCase()}`);
+    showNotification(`MACRO: ${action.toUpperCase()} ➔ ${currentMacroTarget.toUpperCase()}`);
     try {
         const audio = new (window.AudioContext || window.webkitAudioContext)();
         const osc = audio.createOscillator();
@@ -1506,37 +1523,12 @@ function triggerMacro(action) {
         osc.stop(audio.currentTime + 0.08);
     } catch(e) {}
 
-    if (action === 'extrude') {
-        sendMacroKey('e');
-    } else if (action === 'sketch') {
-        sendMacroKey('s');
-    } else if (action === 'dimension') {
-        sendMacroKey('d');
-    } else if (action === 'fillet') {
-        sendMacroKey('f');
-    } else if (action === 'press_pull') {
-        sendMacroKey('q');
-    } else if (action === 'measure') {
-        sendMacroKey('i');
-    } else if (action === 'fit_view') {
-        setCameraPreset('IsoTopRight');
-    } else if (action === 'undo') {
-        sendMacroKey('^z');
-    } else if (action === 'redo') {
-        sendMacroKey('^y');
-    } else if (action === 'snip') {
-        sendMacroKey('snip');
-    } else if (action === 'task_view') {
-        sendMacroKey('task_view');
-    } else if (action === 'show_desktop') {
-        sendMacroKey('show_desktop');
-    } else if (action === 'desktop_left') {
-        sendMacroKey('desktop_left');
-    } else if (action === 'desktop_right') {
-        sendMacroKey('desktop_right');
-    } else if (action === 'reconnect_fusion') {
+    if (action === 'reconnect_fusion') {
         fetchParameters();
         fetchStatus();
+    } else {
+        // Send full semantic macro name so server can dispatch via direct Fusion socket API or OS keystrokes
+        sendMacroKey(action);
     }
 }
 
@@ -1545,7 +1537,7 @@ async function sendMacroKey(macro) {
         await fetch(`${API_BASE}/system/macro`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ macro: macro })
+            body: JSON.stringify({ macro: macro, target: currentMacroTarget })
         });
     } catch(e) {
         console.warn("[MACRO] Failed to dispatch macro:", macro, e);
@@ -3550,6 +3542,12 @@ function playDeckClickSound(freq = 950, dur = 0.04) {
 
 async function sendDeckInput(payload) {
     try {
+        if (payload.type === 'keyboard') {
+            payload.params = payload.params || {};
+            if (!payload.params.target) {
+                payload.params.target = currentDeckInputTarget;
+            }
+        }
         await fetch(`${API_BASE}/system/input`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
