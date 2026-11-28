@@ -1187,7 +1187,7 @@ async function captureViewport() {
 // ==========================================================================
 
 const DEFAULT_WORKSPACE_CONFIG = {
-    version: "1.4.0",
+    version: "1.4.2",
     activeModule: "build",
     lastActiveWidgets: {
         "build": "cad",
@@ -1244,9 +1244,9 @@ function loadWorkspaceConfig() {
         const stored = localStorage.getItem('bude_workspace_config');
         if (stored) {
             const parsed = JSON.parse(stored);
-            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
+            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0" || parsed.version === "1.4.2") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
                 workspaceConfig = parsed;
-                workspaceConfig.version = "1.4.0";
+                workspaceConfig.version = "1.4.2";
                 workspaceConfig.widgetRegistry = { ...DEFAULT_WORKSPACE_CONFIG.widgetRegistry, ...(workspaceConfig.widgetRegistry || {}) };
                 return;
             }
@@ -3037,11 +3037,23 @@ function snapAndRectifyDeskCam() {
     document.getElementById('cam-live-controls').style.display = 'none';
     document.getElementById('cam-markup-controls').style.display = 'flex';
 
+    // Show top-bar live feed / retake shortcut button
+    const returnLiveHeaderBtn = document.getElementById('btn-cam-return-live');
+    if (returnLiveHeaderBtn) returnLiveHeaderBtn.style.display = 'inline-flex';
+
+    // Reset copy button state
+    const copyHandoffBtn = document.getElementById('btn-copy-handoff');
+    if (copyHandoffBtn) {
+        copyHandoffBtn.classList.remove('btn-copied-state');
+        copyHandoffBtn.innerHTML = '<span class="action-icon">📋</span><span>COPY FOR ANTIGRAVITY</span>';
+        copyHandoffBtn.onclick = copyVisionHandoff;
+    }
+
     // Initialize Markup Canvas with matching resolution
     initMarkupCanvas(rectifiedSize, rectifiedSize);
     initCropBox(rectifiedSize, rectifiedSize);
 
-    showNotification("IMAGE RECTIFIED // READY FOR CROP & MARKUP");
+    showNotification("IMAGE RECTIFIED // READY FOR CROP & MARKUP (ESC / R TO RETAKE)");
 }
 
 function drawRectifiedGridOverlay(ctx, W, H, ppi) {
@@ -3300,12 +3312,40 @@ function applyCrop() {
 }
 
 function returnToLiveCam() {
+    // Reset crop mode if active
+    if (isCropMode) toggleCropMode();
+
+    // Reset markup layer
+    if (markupCtx && markupCanvas) {
+        markupCtx.clearRect(0, 0, markupCanvas.width, markupCanvas.height);
+    }
+
+    // Toggle container views back to live camera
     document.getElementById('cam-feed-container').style.display = 'flex';
     document.getElementById('cam-markup-container').style.display = 'none';
     document.getElementById('cam-live-controls').style.display = 'flex';
     document.getElementById('cam-markup-controls').style.display = 'none';
+
+    // Hide top-bar retake button
+    const returnLiveHeaderBtn = document.getElementById('btn-cam-return-live');
+    if (returnLiveHeaderBtn) returnLiveHeaderBtn.style.display = 'none';
+
+    // Reset copy button state
+    const copyHandoffBtn = document.getElementById('btn-copy-handoff');
+    if (copyHandoffBtn) {
+        copyHandoffBtn.classList.remove('btn-copied-state');
+        copyHandoffBtn.innerHTML = '<span class="action-icon">📋</span><span>COPY FOR ANTIGRAVITY</span>';
+        copyHandoffBtn.onclick = copyVisionHandoff;
+    }
+
+    // Ensure live render loop is actively cycling frames
+    if (deskCamVideo && deskCamVideo.paused) {
+        deskCamVideo.play().catch(() => {});
+    }
+    startLiveRenderLoop();
     resizeCalibrationCanvas();
-    showNotification("RETURNED TO LIVE OVERHEAD FEED");
+    drawCalibrationOverlay();
+    showNotification("CAMERA RESET // LIVE OVERHEAD FEED ACTIVE");
 }
 
 // Vision Handoff to Antigravity
@@ -3389,7 +3429,18 @@ Please:
         osc.stop(audio.currentTime + 0.12);
     } catch(e) {}
 
-    showNotification("ORTHOPHOTO & PROMPT READY! PASTE (CTRL+V) INTO ANTIGRAVITY");
+    // 6. Update button to show success and offer instant one-click Next Photo reset
+    const copyHandoffBtn = document.getElementById('btn-copy-handoff');
+    if (copyHandoffBtn) {
+        copyHandoffBtn.classList.add('btn-copied-state');
+        copyHandoffBtn.innerHTML = '<span class="action-icon">📸</span><span>COPIED! [CLICK FOR NEXT PHOTO]</span>';
+        copyHandoffBtn.title = "Click to return to live camera for the next photo";
+        copyHandoffBtn.onclick = () => {
+            returnToLiveCam();
+        };
+    }
+
+    showNotification("ORTHOPHOTO & PROMPT READY! PASTE (CTRL+V) INTO ANTIGRAVITY // CLICK TO TAKE NEXT PHOTO");
 }
 
 function copyVisionImageOnly() {
@@ -3442,3 +3493,18 @@ function downloadVisionImage() {
     link.click();
     showNotification("IMAGE DOWNLOADED SUCCESSFULLY");
 }
+
+// Global Keyboard Shortcut: ESC or 'R' to return to live camera feed when in review/markup mode
+window.addEventListener('keydown', (e) => {
+    const activeTag = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : '';
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+
+    const markupContainer = document.getElementById('cam-markup-container');
+    if (markupContainer && markupContainer.style.display !== 'none') {
+        if (e.key === 'Escape' || e.key === 'r' || e.key === 'R') {
+            e.preventDefault();
+            returnToLiveCam();
+        }
+    }
+});
+

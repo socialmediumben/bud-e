@@ -26,7 +26,7 @@
                         <span class="mascot-icon">🤖</span>
                     </div>
                     <div class="mascot-text">
-                        <span class="system-id">BUD-E // v1.4.0</span>
+                        <span class="system-id">BUD-E // v1.4.2</span>
                         <span class="sub-id">MODULAR WORKSPACE DECK</span>
                     </div>
                 </div>
@@ -347,6 +347,8 @@
                         <button class="cyber-mini-btn" id="btn-switch-cam" onclick="cycleNextCamera()" title="Cycle to next detected video camera">🔄 SWITCH CAMERA</button>
                         <select id="desk-cam-device-select" class="cyber-select-mini" onchange="switchDeskCamera(this.value)" title="Select Video Device"></select>
                         <button class="cyber-mini-btn" id="btn-cam-calib-toggle" onclick="toggleCameraCalibration()">📐 CALIBRATE GRID</button>
+                        <button class="cyber-mini-btn" id="btn-restart-cam" onclick="initDeskCam()" title="Restart video stream if camera stalled">🔄 RESTART CAMERA</button>
+                        <button class="cyber-action-btn btn-retake" id="btn-cam-return-live" onclick="returnToLiveCam()" style="display:none; font-size:11px; padding:3px 10px;">📹 LIVE FEED / NEXT PHOTO</button>
                     </div>
                 </div>
 
@@ -386,33 +388,41 @@
                             <span class="action-icon">📸</span>
                             <span>SNAP & RECTIFY (1:1 GRID)</span>
                         </button>
-                        <button class="cyber-mini-btn" onclick="resetCalibrationPoints()">🔄 RESET GRID CORNERS</button>
+                        <button class="cyber-mini-btn" onclick="resetCalibrationPoints()" title="Reset perspective calibration corner pins to default 10-inch box">🔄 RESET GRID CORNERS</button>
+                        <button class="cyber-mini-btn" onclick="initDeskCam()" title="Re-initialize camera stream">🔄 RESTART CAMERA FEED</button>
                     </div>
 
                     <!-- Markup / Review Controls -->
-                    <div class="cam-ctrl-group" id="cam-markup-controls" style="display:none;">
-                        <button class="cyber-mini-btn" id="btn-tool-crop" onclick="toggleCropMode()">✂️ CROP</button>
-                        <button class="cyber-mini-btn active" id="btn-tool-pen" onclick="setMarkupTool('pen')">✏️ DRAW</button>
-                        
-                        <div class="markup-color-picker">
-                            <button class="color-dot dot-cyan active" onclick="setMarkupColor('#00F0FF')" title="Cyan Pen"></button>
-                            <button class="color-dot dot-green" onclick="setMarkupColor('#00FF88')" title="Green Pen"></button>
-                            <button class="color-dot dot-yellow" onclick="setMarkupColor('#FFB300')" title="Yellow Pen"></button>
-                            <button class="color-dot dot-red" onclick="setMarkupColor('#FF2D55')" title="Red Pen"></button>
+                    <div class="cam-ctrl-group" id="cam-markup-controls" style="display:none; flex-direction:column; align-items:stretch; gap:8px;">
+                        <!-- Row 1: Editing & Markup Tools -->
+                        <div class="cam-ctrl-row">
+                            <button class="cyber-mini-btn" id="btn-tool-crop" onclick="toggleCropMode()">✂️ CROP</button>
+                            <button class="cyber-mini-btn" onclick="applyCrop()">✅ APPLY CROP</button>
+                            
+                            <button class="cyber-mini-btn active" id="btn-tool-pen" onclick="setMarkupTool('pen')">✏️ DRAW</button>
+                            <div class="markup-color-picker">
+                                <button class="color-dot dot-cyan active" onclick="setMarkupColor('#00F0FF')" title="Cyan Pen"></button>
+                                <button class="color-dot dot-green" onclick="setMarkupColor('#00FF88')" title="Green Pen"></button>
+                                <button class="color-dot dot-yellow" onclick="setMarkupColor('#FFB300')" title="Yellow Pen"></button>
+                                <button class="color-dot dot-red" onclick="setMarkupColor('#FF2D55')" title="Red Pen"></button>
+                            </div>
+                            <button class="cyber-mini-btn" onclick="clearMarkup()">🧼 CLEAR</button>
                         </div>
 
-                        <button class="cyber-mini-btn" onclick="clearMarkup()">🧼 CLEAR</button>
-                        <button class="cyber-mini-btn" onclick="applyCrop()">✅ APPLY CROP</button>
-                        <button class="cyber-mini-btn" onclick="returnToLiveCam()">📹 LIVE</button>
+                        <!-- Row 2: Actions & Next Photo -->
+                        <div class="cam-ctrl-row action-row">
+                            <button class="cyber-action-btn btn-retake" onclick="returnToLiveCam()" title="Reset review and return to live camera stream (Shortcut: Esc or R)">
+                                <span class="action-icon">📸</span>
+                                <span>TAKE NEXT PICTURE / RETAKE</span>
+                            </button>
+                            <button class="cyber-mini-btn" onclick="copyVisionImageOnly()" title="Copy PNG image directly to clipboard">📋 COPY IMAGE</button>
+                            <button class="cyber-mini-btn" onclick="downloadVisionImage()" title="Download rectified PNG file">💾 SAVE PNG</button>
 
-                        <button class="cyber-mini-btn" onclick="copyVisionImageOnly()" title="Copy PNG image directly to clipboard">📋 COPY IMAGE</button>
-                        <button class="cyber-mini-btn" onclick="copyVisionPromptOnly()" title="Copy prompt text only">📋 COPY PROMPT</button>
-                        <button class="cyber-mini-btn" onclick="downloadVisionImage()" title="Download rectified PNG file">💾 SAVE</button>
-
-                        <button class="cyber-action-btn btn-bambu" onclick="copyVisionHandoff()">
-                            <span class="action-icon">📋</span>
-                            <span>COPY FOR ANTIGRAVITY</span>
-                        </button>
+                            <button class="cyber-action-btn btn-bambu" id="btn-copy-handoff" onclick="copyVisionHandoff()">
+                                <span class="action-icon">📋</span>
+                                <span>COPY FOR ANTIGRAVITY</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </section>
@@ -972,6 +982,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=1.4.0"></script>
+    <script src="app.js?v=1.4.2"></script>
 </body>
 </html>

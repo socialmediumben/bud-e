@@ -3287,6 +3287,41 @@ body.cyber-body {
     flex-wrap: wrap;
 }
 
+.cam-ctrl-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    flex-wrap: wrap;
+}
+
+.cam-ctrl-row.action-row {
+    padding-top: 6px;
+    border-top: 1px dashed rgba(0, 240, 255, 0.2);
+}
+
+.btn-retake {
+    background: rgba(0, 240, 255, 0.15) !important;
+    border: 1px solid var(--border-cyan) !important;
+    color: #FFF !important;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+    transition: all 0.2s ease;
+}
+
+.btn-retake:hover {
+    background: rgba(0, 240, 255, 0.35) !important;
+    box-shadow: 0 0 12px rgba(0, 240, 255, 0.6) !important;
+    transform: translateY(-1px);
+}
+
+.btn-copied-state {
+    background: rgba(0, 255, 136, 0.25) !important;
+    border-color: #00FF88 !important;
+    color: #00FF88 !important;
+    box-shadow: 0 0 10px rgba(0, 255, 136, 0.5) !important;
+}
+
 .markup-color-picker {
     display: flex;
     align-items: center;
