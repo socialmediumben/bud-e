@@ -3322,6 +3322,22 @@ body.cyber-body {
     box-shadow: 0 0 10px rgba(0, 255, 136, 0.5) !important;
 }
 
+.btn-auto-paper {
+    background: linear-gradient(135deg, rgba(0, 255, 136, 0.2), rgba(0, 240, 255, 0.12)) !important;
+    border: 1px solid #00FF88 !important;
+    color: #00FF88 !important;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+    box-shadow: 0 0 6px rgba(0, 255, 136, 0.25);
+    transition: all 0.2s ease;
+}
+
+.btn-auto-paper:hover {
+    background: linear-gradient(135deg, rgba(0, 255, 136, 0.4), rgba(0, 240, 255, 0.25)) !important;
+    box-shadow: 0 0 14px rgba(0, 255, 136, 0.6) !important;
+    transform: translateY(-1px);
+}
+
 .markup-color-picker {
     display: flex;
     align-items: center;

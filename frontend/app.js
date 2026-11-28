@@ -2323,8 +2323,78 @@ let calibCorners = [
     { x: 0.12, y: 0.82 }  // Bottom-Left
 ];
 
-let calibGridInches = 10.0;     // Configurable physical reference: 6", 8", 10", 12", 14"
+let calibGridInches = 10.0;     // Legacy fallback reference
 const RECTIFIED_PPI = 100;      // 100 pixels per inch on rectified canvas
+
+// Universal Calibration Targets (Paper Sheets & Cutting Mat Grids)
+const TARGET_PRESETS = {
+    'letter': { id: 'letter', name: 'Letter (8.5" × 11")', widthInches: 8.5, heightInches: 11.0, isPaper: true },
+    'legal': { id: 'legal', name: 'Legal (8.5" × 14")', widthInches: 8.5, heightInches: 14.0, isPaper: true },
+    'tabloid': { id: 'tabloid', name: 'Tabloid (11" × 17")', widthInches: 11.0, heightInches: 17.0, isPaper: true },
+    'a4': { id: 'a4', name: 'A4 (210 × 297 mm)', widthInches: 8.27, heightInches: 11.69, isPaper: true },
+    '10': { id: '10', name: 'Mat Grid 10" × 10"', widthInches: 10.0, heightInches: 10.0, isPaper: false },
+    '12': { id: '12', name: 'Mat Grid 12" × 12"', widthInches: 12.0, heightInches: 12.0, isPaper: false },
+    '8': { id: '8', name: 'Mat Grid 8" × 8"', widthInches: 8.0, heightInches: 8.0, isPaper: false },
+    '6': { id: '6', name: 'Mat Grid 6" × 6"', widthInches: 6.0, heightInches: 6.0, isPaper: false }
+};
+
+let calibTarget = {
+    id: 'letter',
+    name: 'Letter (8.5" × 11")',
+    widthInches: 8.5,
+    heightInches: 11.0,
+    isPaper: true,
+    orientation: 'portrait' // 'portrait' or 'landscape'
+};
+
+function getCalibTargetWidth() {
+    if (!calibTarget.isPaper) return calibTarget.widthInches;
+    return calibTarget.orientation === 'landscape'
+        ? Math.max(calibTarget.widthInches, calibTarget.heightInches)
+        : Math.min(calibTarget.widthInches, calibTarget.heightInches);
+}
+
+function getCalibTargetHeight() {
+    if (!calibTarget.isPaper) return calibTarget.heightInches;
+    return calibTarget.orientation === 'landscape'
+        ? Math.min(calibTarget.widthInches, calibTarget.heightInches)
+        : Math.max(calibTarget.widthInches, calibTarget.heightInches);
+}
+
+function setCalibrationTarget(val) {
+    const preset = TARGET_PRESETS[val];
+    if (preset) {
+        calibTarget = { ...preset, orientation: calibTarget.orientation || 'portrait' };
+    } else {
+        const num = parseFloat(val) || 10.0;
+        calibTarget = {
+            id: String(num),
+            name: `Grid ${num}" × ${num}"`,
+            widthInches: num,
+            heightInches: num,
+            isPaper: false,
+            orientation: 'portrait'
+        };
+    }
+    calibGridInches = getCalibTargetWidth();
+    drawCalibrationOverlay();
+    const w = getCalibTargetWidth().toFixed(1);
+    const h = getCalibTargetHeight().toFixed(1);
+    showNotification(`CALIBRATION TARGET: ${calibTarget.name} (${w}" × ${h}")`);
+}
+
+function togglePaperOrientation() {
+    if (!calibTarget.isPaper) {
+        showNotification("ORIENTATION TOGGLE ONLY APPLIES TO PAPER TARGETS");
+        return;
+    }
+    calibTarget.orientation = (calibTarget.orientation === 'portrait') ? 'landscape' : 'portrait';
+    calibGridInches = getCalibTargetWidth();
+    drawCalibrationOverlay();
+    const w = getCalibTargetWidth().toFixed(1);
+    const h = getCalibTargetHeight().toFixed(1);
+    showNotification(`PAPER ROTATED: ${calibTarget.orientation.toUpperCase()} (${w}" × ${h}")`);
+}
 
 // Digital Zoom & Pan Viewport State
 let liveCamZoom = 1.0;          // 1.0x to 3.5x digital zoom
@@ -2340,9 +2410,7 @@ let activeVideoDeviceIndex = 0;
 let lastBlackFrameCheckTime = 0;
 
 function setCalibGridSize(val) {
-    calibGridInches = parseFloat(val) || 10.0;
-    drawCalibrationOverlay();
-    showNotification(`CALIBRATION GRID SET TO: ${calibGridInches}" × ${calibGridInches}"`);
+    setCalibrationTarget(val);
 }
 
 function adjustDeskCamZoom(delta) {
@@ -2761,10 +2829,21 @@ function drawCalibrationOverlay() {
     const unitSquare = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
     const H_grid = findHomography(unitSquare, pts);
 
+    const targetW_in = getCalibTargetWidth();
+    const targetH_in = getCalibTargetHeight();
+
     // Draw boundary quad
     deskCamCalibCtx.save();
-    deskCamCalibCtx.strokeStyle = "#00F0FF";
-    deskCamCalibCtx.lineWidth = 2.5;
+    if (calibTarget.isPaper) {
+        deskCamCalibCtx.strokeStyle = "#00FF88"; // Crisp neon green for paper sheet
+        deskCamCalibCtx.lineWidth = 2.5;
+        deskCamCalibCtx.fillStyle = "rgba(0, 255, 136, 0.08)";
+    } else {
+        deskCamCalibCtx.strokeStyle = "#00F0FF"; // Cyan for cutting mat
+        deskCamCalibCtx.lineWidth = 2.5;
+        deskCamCalibCtx.fillStyle = "rgba(0, 240, 255, 0.06)";
+    }
+
     deskCamCalibCtx.beginPath();
     deskCamCalibCtx.moveTo(pts[0].x, pts[0].y);
     deskCamCalibCtx.lineTo(pts[1].x, pts[1].y);
@@ -2772,19 +2851,19 @@ function drawCalibrationOverlay() {
     deskCamCalibCtx.lineTo(pts[3].x, pts[3].y);
     deskCamCalibCtx.closePath();
     deskCamCalibCtx.stroke();
-    deskCamCalibCtx.fillStyle = "rgba(0, 240, 255, 0.06)";
     deskCamCalibCtx.fill();
 
     // Draw perspective-projected grid subdivisions (accounts for multi-axis tilt)
     if (H_grid) {
-        deskCamCalibCtx.strokeStyle = "rgba(0, 240, 255, 0.35)";
+        deskCamCalibCtx.strokeStyle = calibTarget.isPaper ? "rgba(0, 255, 136, 0.3)" : "rgba(0, 240, 255, 0.35)";
         deskCamCalibCtx.lineWidth = 1.2;
 
-        const numSub = Math.round(calibGridInches);
-        for (let i = 1; i < numSub; i++) {
-            const t = i / numSub;
+        const numSubX = Math.max(2, Math.round(targetW_in));
+        const numSubY = Math.max(2, Math.round(targetH_in));
 
-            // Horizontal perspective grid line
+        // Horizontal perspective grid lines (divided along height)
+        for (let i = 1; i < numSubY; i++) {
+            const t = i / numSubY;
             deskCamCalibCtx.beginPath();
             for (let s = 0; s <= 10; s++) {
                 const pt = projectPoint(H_grid, { x: s / 10, y: t });
@@ -2792,8 +2871,11 @@ function drawCalibrationOverlay() {
                 else deskCamCalibCtx.lineTo(pt.x, pt.y);
             }
             deskCamCalibCtx.stroke();
+        }
 
-            // Vertical perspective grid line
+        // Vertical perspective grid lines (divided along width)
+        for (let i = 1; i < numSubX; i++) {
+            const t = i / numSubX;
             deskCamCalibCtx.beginPath();
             for (let s = 0; s <= 10; s++) {
                 const pt = projectPoint(H_grid, { x: t, y: s / 10 });
@@ -2807,13 +2889,13 @@ function drawCalibrationOverlay() {
     // Draw corner pins with physical grid labels
     const cornerLabels = [
         "TL (0, 0)",
-        `TR (${calibGridInches}", 0)`,
-        `BR (${calibGridInches}", ${calibGridInches}")`,
-        `BL (0, ${calibGridInches}")`
+        `TR (${targetW_in.toFixed(1)}", 0)`,
+        `BR (${targetW_in.toFixed(1)}", ${targetH_in.toFixed(1)}")`,
+        `BL (0, ${targetH_in.toFixed(1)}")`
     ];
 
     pts.forEach((p, idx) => {
-        deskCamCalibCtx.fillStyle = activeCalibDragIndex === idx ? "#00FF88" : "#00F0FF";
+        deskCamCalibCtx.fillStyle = activeCalibDragIndex === idx ? "#FFF" : (calibTarget.isPaper ? "#00FF88" : "#00F0FF");
         deskCamCalibCtx.beginPath();
         deskCamCalibCtx.arc(p.x, p.y, 9, 0, Math.PI * 2);
         deskCamCalibCtx.fill();
@@ -2827,9 +2909,26 @@ function drawCalibrationOverlay() {
         const tw = deskCamCalibCtx.measureText(txt).width;
         deskCamCalibCtx.fillStyle = "rgba(4, 9, 22, 0.85)";
         deskCamCalibCtx.fillRect(p.x + 10, p.y - 12, tw + 8, 16);
-        deskCamCalibCtx.fillStyle = "#FFF";
+        deskCamCalibCtx.fillStyle = calibTarget.isPaper ? "#00FF88" : "#00F0FF";
         deskCamCalibCtx.fillText(txt, p.x + 14, p.y);
     });
+
+    // Target badge in center of quad
+    if (H_grid) {
+        const centerPt = projectPoint(H_grid, { x: 0.5, y: 0.5 });
+        const badgeTxt = calibTarget.isPaper 
+            ? `📄 ${calibTarget.name.toUpperCase()} [${calibTarget.orientation.toUpperCase()}]`
+            : `📐 MAT GRID ${targetW_in}" × ${targetH_in}"`;
+        deskCamCalibCtx.font = "bold 12px Rajdhani, monospace";
+        const bw = deskCamCalibCtx.measureText(badgeTxt).width;
+        deskCamCalibCtx.fillStyle = "rgba(4, 9, 22, 0.8)";
+        deskCamCalibCtx.fillRect(centerPt.x - bw / 2 - 8, centerPt.y - 12, bw + 16, 22);
+        deskCamCalibCtx.strokeStyle = calibTarget.isPaper ? "rgba(0, 255, 136, 0.7)" : "rgba(0, 240, 255, 0.7)";
+        deskCamCalibCtx.lineWidth = 1;
+        deskCamCalibCtx.strokeRect(centerPt.x - bw / 2 - 8, centerPt.y - 12, bw + 16, 22);
+        deskCamCalibCtx.fillStyle = calibTarget.isPaper ? "#00FF88" : "#00F0FF";
+        deskCamCalibCtx.fillText(badgeTxt, centerPt.x - bw / 2, centerPt.y + 4);
+    }
 
     deskCamCalibCtx.restore();
 }
@@ -2894,6 +2993,142 @@ function setupCalibrationInteraction() {
     deskCamCalibCanvas.addEventListener('touchstart', onPointerDown, { passive: false });
     window.addEventListener('touchmove', onPointerMove, { passive: false });
     window.addEventListener('touchend', onPointerUp);
+}
+
+// ==========================================================================
+// AUTOMATIC WHITE PAPER DETECTION & HOMOGRAPHY RECTIFICATION
+// Uses pixel luminance & saturation thresholding to isolate white sheet
+// ==========================================================================
+function autoDetectPaperSheet(quiet = false) {
+    const sourceEl = (deskCamDisplayCanvas && deskCamDisplayCanvas.width > 0) ? deskCamDisplayCanvas : deskCamVideo;
+    if (!sourceEl) {
+        if (!quiet) showNotification("CAMERA NOT READY FOR PAPER DETECTION");
+        return false;
+    }
+    const srcW = sourceEl.videoWidth || sourceEl.width || 0;
+    const srcH = sourceEl.videoHeight || sourceEl.height || 0;
+    if (srcW === 0 || srcH === 0) {
+        if (!quiet) showNotification("CAMERA FEED NOT READY");
+        return false;
+    }
+
+    const sampleW = 400;
+    const sampleH = Math.round(400 * (srcH / srcW)) || 300;
+    const sampleCanvas = document.createElement('canvas');
+    sampleCanvas.width = sampleW;
+    sampleCanvas.height = sampleH;
+    const sampleCtx = sampleCanvas.getContext('2d');
+    sampleCtx.drawImage(sourceEl, 0, 0, sampleW, sampleH);
+
+    const imgData = sampleCtx.getImageData(0, 0, sampleW, sampleH);
+    const data = imgData.data;
+
+    // Scan for white paper pixels (high luminance, low saturation)
+    const whitePoints = [];
+    const marginX = sampleW * 0.02;
+    const marginY = sampleH * 0.02;
+
+    for (let y = 0; y < sampleH; y++) {
+        for (let x = 0; x < sampleW; x++) {
+            const idx = (y * sampleW + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            const maxVal = Math.max(r, g, b);
+            const minVal = Math.min(r, g, b);
+            const sat = maxVal > 0 ? (maxVal - minVal) / maxVal : 0;
+
+            if (lum > 150 && sat < 0.32) {
+                if (x >= marginX && x <= sampleW - marginX && y >= marginY && y <= sampleH - marginY) {
+                    whitePoints.push({ x, y });
+                }
+            }
+        }
+    }
+
+    const totalPts = whitePoints.length;
+    if (totalPts < sampleW * sampleH * 0.04) {
+        if (!quiet) showNotification("COULD NOT FIND WHITE PAPER (INSUFFICIENT CONTRAST / NOT DETECTED)");
+        return false;
+    }
+
+    // Extreme projections along diagonals:
+    // Top-Left: minimizes (x + y)
+    // Top-Right: maximizes (x - y)
+    // Bottom-Right: maximizes (x + y)
+    // Bottom-Left: minimizes (x - y)
+    let tlPt = null, trPt = null, brPt = null, blPt = null;
+    let minTL = Infinity, maxTR = -Infinity, maxBR = -Infinity, minBL = Infinity;
+
+    for (let i = 0; i < totalPts; i++) {
+        const p = whitePoints[i];
+
+        const tlScore = p.x + p.y;
+        if (tlScore < minTL) { minTL = tlScore; tlPt = p; }
+
+        const trScore = p.x - p.y;
+        if (trScore > maxTR) { maxTR = trScore; trPt = p; }
+
+        const brScore = p.x + p.y;
+        if (brScore > maxBR) { maxBR = brScore; brPt = p; }
+
+        const blScore = p.x - p.y;
+        if (blScore < minBL) { minBL = blScore; blPt = p; }
+    }
+
+    if (!tlPt || !trPt || !brPt || !blPt) {
+        if (!quiet) showNotification("FAILED TO ISOLATE 4 PAPER CORNERS");
+        return false;
+    }
+
+    // Convert back to normalized coordinates (0..1)
+    const normTL = { x: Math.max(0.01, Math.min(0.99, tlPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, tlPt.y / sampleH)) };
+    const normTR = { x: Math.max(0.01, Math.min(0.99, trPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, trPt.y / sampleH)) };
+    const normBR = { x: Math.max(0.01, Math.min(0.99, brPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, brPt.y / sampleH)) };
+    const normBL = { x: Math.max(0.01, Math.min(0.99, blPt.x / sampleW)), y: Math.max(0.01, Math.min(0.99, blPt.y / sampleH)) };
+
+    // Auto-detect portrait vs landscape orientation
+    const topWidth = Math.hypot(normTR.x - normTL.x, normTR.y - normTL.y);
+    const bottomWidth = Math.hypot(normBR.x - normBL.x, normBR.y - normBL.y);
+    const leftHeight = Math.hypot(normBL.x - normTL.x, normBL.y - normTL.y);
+    const rightHeight = Math.hypot(normBR.x - normTR.x, normBR.y - normTR.y);
+
+    const avgWidth = (topWidth + bottomWidth) / 2;
+    const avgHeight = (leftHeight + rightHeight) / 2;
+
+    if (calibTarget.isPaper) {
+        if (avgWidth > avgHeight * 1.05) {
+            calibTarget.orientation = 'landscape';
+        } else if (avgHeight > avgWidth * 1.05) {
+            calibTarget.orientation = 'portrait';
+        }
+    }
+
+    calibCorners = [normTL, normTR, normBR, normBL];
+    try {
+        localStorage.setItem('bude_cam_calib_pts', JSON.stringify(calibCorners));
+    } catch(e) {}
+
+    drawCalibrationOverlay();
+    if (!quiet) {
+        showNotification(`✓ AUTO-LOCKED ONTO WHITE PAPER (${calibTarget.orientation.toUpperCase()})`);
+    }
+    return true;
+}
+
+function autoDetectAndSnap() {
+    showNotification("✨ SCANNING FOR WHITE PAPER TARGET...");
+    const found = autoDetectPaperSheet(true);
+    if (!found) {
+        showNotification("AUTO-DETECT: Using current corner pins (paper not clearly distinguished)");
+    } else {
+        showNotification(`✓ PAPER LOCATED! WARPING TO 1:1 SCALE (${getCalibTargetWidth().toFixed(1)}" × ${getCalibTargetHeight().toFixed(1)}")...`);
+    }
+    setTimeout(() => {
+        snapAndRectifyDeskCam();
+    }, 150);
 }
 
 // Gaussian Elimination Solver for 8x8 Linear System
@@ -3029,7 +3264,12 @@ function snapAndRectifyDeskCam() {
         return;
     }
 
-    showNotification("RECTIFYING PERSPECTIVE HOMOGRAPHY (1:1 SCALE)...");
+    const targetWInches = getCalibTargetWidth();
+    const targetHInches = getCalibTargetHeight();
+    const outW = Math.round(targetWInches * RECTIFIED_PPI);
+    const outH = Math.round(targetHInches * RECTIFIED_PPI);
+
+    showNotification(`RECTIFYING PERSPECTIVE HOMOGRAPHY (1:1 SCALE // ${targetWInches.toFixed(1)}" × ${targetHInches.toFixed(1)}")...`);
 
     // Offscreen raw snapshot canvas (captures current live view with digital zoom)
     const rawCanvas = document.createElement('canvas');
@@ -3039,10 +3279,9 @@ function snapAndRectifyDeskCam() {
     rawCtx.drawImage(sourceEl, 0, 0, rawCanvas.width, rawCanvas.height);
 
     // Target rectified canvas
-    const rectifiedSize = Math.round(calibGridInches * RECTIFIED_PPI);
     const rectCanvas = document.getElementById('cam-rectified-canvas');
-    rectCanvas.width = rectifiedSize;
-    rectCanvas.height = rectifiedSize;
+    rectCanvas.width = outW;
+    rectCanvas.height = outH;
 
     // Corner positions in source display canvas pixels
     const srcQuad = calibCorners.map(p => ({
@@ -3051,11 +3290,11 @@ function snapAndRectifyDeskCam() {
     }));
 
     // Pure Homography Bilinear Backward Mapping
-    warpPerspectiveHomography(rawCanvas, rectCanvas, srcQuad, rectifiedSize, rectifiedSize);
+    warpPerspectiveHomography(rawCanvas, rectCanvas, srcQuad, outW, outH);
 
     // Draw subtle 1-inch reference grid lines & scale ruler
     const rectCtx = rectCanvas.getContext('2d');
-    drawRectifiedGridOverlay(rectCtx, rectifiedSize, rectifiedSize, RECTIFIED_PPI);
+    drawRectifiedGridOverlay(rectCtx, outW, outH, RECTIFIED_PPI);
 
     // Switch Views to Markup Container
     document.getElementById('cam-feed-container').style.display = 'none';
@@ -3076,9 +3315,9 @@ function snapAndRectifyDeskCam() {
     }
 
     // Initialize Markup & Sketch Canvases with matching resolution
-    initMarkupCanvas(rectifiedSize, rectifiedSize);
-    initCropBox(rectifiedSize, rectifiedSize);
-    initSketchCanvas(rectifiedSize, rectifiedSize);
+    initMarkupCanvas(outW, outH);
+    initCropBox(outW, outH);
+    initSketchCanvas(outW, outH);
 
     // Save into active multi-view face & extract line-art contours
     saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
@@ -3089,10 +3328,10 @@ function snapAndRectifyDeskCam() {
 
 function drawRectifiedGridOverlay(ctx, W, H, ppi) {
     ctx.save();
-    ctx.strokeStyle = "rgba(0, 240, 255, 0.2)";
+    ctx.strokeStyle = calibTarget.isPaper ? "rgba(0, 255, 136, 0.18)" : "rgba(0, 240, 255, 0.2)";
     ctx.lineWidth = 1;
     ctx.font = "12px Share Tech Mono, monospace";
-    ctx.fillStyle = "rgba(0, 240, 255, 0.7)";
+    ctx.fillStyle = calibTarget.isPaper ? "rgba(0, 255, 136, 0.75)" : "rgba(0, 240, 255, 0.7)";
 
     for (let x = ppi; x < W; x += ppi) {
         ctx.beginPath();
@@ -3107,6 +3346,13 @@ function drawRectifiedGridOverlay(ctx, W, H, ppi) {
         ctx.lineTo(W, y);
         ctx.stroke();
         ctx.fillText(`${y / ppi}"`, 4, y - 4);
+    }
+
+    // Sheet boundary border
+    if (calibTarget.isPaper) {
+        ctx.strokeStyle = "rgba(0, 255, 136, 0.5)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, W - 2, H - 2);
     }
     ctx.restore();
 }
@@ -4635,21 +4881,101 @@ function extractLineArtSketchFromCanvas(canvas) {
     const ppi = RECTIFIED_PPI;
     const mmPerPx = 25.4 / ppi;
 
-    const len_mm = Math.round((W * mmPerPx) * 10) / 10;
-    const wid_mm = Math.round((H * mmPerPx) * 10) / 10;
-    const r_mm = Math.min(8.0, wid_mm * 0.15);
+    // White Paper Background Subtraction & Object Silhouette Extraction
+    const sampleScale = 0.5;
+    const sW = Math.round(W * sampleScale);
+    const sH = Math.round(H * sampleScale);
 
-    currentSketchVector.parameters.case_length = len_mm;
-    currentSketchVector.parameters.case_width = wid_mm;
-    currentSketchVector.parameters.corner_radius = r_mm;
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = sW;
+    offCanvas.height = sH;
+    const offCtx = offCanvas.getContext('2d');
+    offCtx.drawImage(canvas, 0, 0, sW, sH);
+
+    const imgData = offCtx.getImageData(0, 0, sW, sH);
+    const data = imgData.data;
+
+    // Margin to avoid outer paper boundary edges & desk artifacts
+    const mX = Math.round(sW * 0.035);
+    const mY = Math.round(sH * 0.035);
+
+    let minX = sW, maxX = 0, minY = sH, maxY = 0;
+    let objectPixelCount = 0;
+
+    for (let y = mY; y < sH - mY; y++) {
+        for (let x = mX; x < sW - mX; x++) {
+            const idx = (y * sW + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+
+            // Background white paper check:
+            // High luminance and low saturation.
+            // Any physical object is either darker (lum < 190) OR color-saturated (sat > 0.25).
+            const isPaperBackground = (lum > 195 && sat < 0.22) || (lum > 218);
+
+            if (!isPaperBackground) {
+                objectPixelCount++;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+
+    let objRect = null;
+    let detectedLength_mm = 96.0;
+    let detectedWidth_mm = 52.0;
+    let detectedRadius_mm = 8.0;
+
+    // Threshold: object must occupy at least ~0.8% of paper area to be recognized
+    const minObjectPixels = Math.round(sW * sH * 0.008);
+    if (objectPixelCount > minObjectPixels && minX < maxX && minY < maxY) {
+        const invScale = 1 / sampleScale;
+        const padPx = 4;
+        const fMinX = Math.max(0, Math.round(minX * invScale) - padPx);
+        const fMaxX = Math.min(W, Math.round(maxX * invScale) + padPx);
+        const fMinY = Math.max(0, Math.round(minY * invScale) - padPx);
+        const fMaxY = Math.min(H, Math.round(maxY * invScale) + padPx);
+
+        const objW_px = fMaxX - fMinX;
+        const objH_px = fMaxY - fMinY;
+
+        detectedLength_mm = Math.round((Math.max(objW_px, objH_px) * mmPerPx) * 10) / 10;
+        detectedWidth_mm = Math.round((Math.min(objW_px, objH_px) * mmPerPx) * 10) / 10;
+        detectedRadius_mm = Math.min(8.0, Math.round((detectedWidth_mm * 0.15) * 10) / 10);
+
+        objRect = { x0: fMinX, y0: fMinY, x1: fMaxX, y1: fMaxY };
+        showNotification(`✓ ISOLATED OBJECT FROM WHITE PAPER (${detectedLength_mm}mm × ${detectedWidth_mm}mm)`);
+    } else {
+        // Fallback default box centered on sheet (e.g. SanDisk SSD template)
+        const defW_px = Math.round(52.0 / mmPerPx);
+        const defH_px = Math.round(96.0 / mmPerPx);
+        const cX = Math.round(W / 2);
+        const cY = Math.round(H / 2);
+
+        objRect = {
+            x0: cX - Math.round(defW_px / 2),
+            y0: cY - Math.round(defH_px / 2),
+            x1: cX + Math.round(defW_px / 2),
+            y1: cY + Math.round(defH_px / 2)
+        };
+        showNotification("NO HIGH-CONTRAST OBJECT FOUND // PLACED DEFAULT SAN-DISK TEMPLATE");
+    }
+
+    currentSketchVector.parameters.case_length = detectedLength_mm;
+    currentSketchVector.parameters.case_width = detectedWidth_mm;
+    currentSketchVector.parameters.corner_radius = detectedRadius_mm;
     currentSketchVector.parameters.case_thickness = 8.8;
 
-    const r_px = r_mm / mmPerPx;
-    const pad = Math.round(ppi * 0.15);
-    const x0 = pad;
-    const y0 = pad;
-    const x1 = W - pad;
-    const y1 = H - pad;
+    const r_px = detectedRadius_mm / mmPerPx;
+    const { x0, y0, x1, y1 } = objRect;
 
     currentSketchVector.outer = [
         [x0 + r_px, y0], [x1 - r_px, y0],
@@ -4659,7 +4985,7 @@ function extractLineArtSketchFromCanvas(canvas) {
     ];
 
     // SanDisk SSD complex carabiner notch profile
-    // Asymmetrical tapered cutaway horseshoe/trapezoid
+    // Positioned relative to the detected object's top-right corner
     const notchW_px = 14 * (ppi / 25.4);
     const notchH_px = 16 * (ppi / 25.4);
     const n_top_x = x1 - (r_px * 0.7);
@@ -4723,7 +5049,7 @@ function renderSketchOverlay() {
         ctx.stroke();
 
         ctx.fillStyle = '#FFDE80';
-        ctx.font = '10px monospace';
+        ctx.font = 'bold 10px monospace';
         ctx.shadowBlur = 0;
         ctx.fillText("CLIP NOTCH", notch[0][0] - 25, notch[0][1] - 8);
         ctx.restore();
@@ -4737,8 +5063,17 @@ function renderSketchOverlay() {
     ctx.font = 'bold 11px monospace';
 
     const p = currentSketchVector.parameters;
-    ctx.fillText(`L: ${p.case_length.toFixed(1)}mm`, W / 2 - 30, H - 8);
-    ctx.fillText(`W: ${p.case_width.toFixed(1)}mm`, 8, H / 2);
+    if (out && out.length >= 5) {
+        const oX0 = out[0][0];
+        const oY0 = out[0][1];
+        const oX1 = out[2][0];
+        const oY1 = out[4][1];
+        ctx.fillText(`L: ${p.case_length.toFixed(1)}mm`, (oX0 + oX1) / 2 - 30, Math.min(H - 8, oY1 + 18));
+        ctx.fillText(`W: ${p.case_width.toFixed(1)}mm`, Math.max(8, oX0 - 45), (oY0 + oY1) / 2);
+    } else {
+        ctx.fillText(`L: ${p.case_length.toFixed(1)}mm`, W / 2 - 30, H - 8);
+        ctx.fillText(`W: ${p.case_width.toFixed(1)}mm`, 8, H / 2);
+    }
     ctx.restore();
 }
 

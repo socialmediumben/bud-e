@@ -335,18 +335,24 @@
                             <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(0.05, 0)" title="Pan Right">▶</button>
                         </div>
 
-                        <!-- Mat Grid Physical Size Selector -->
-                        <select id="cam-grid-size-select" class="cyber-select-mini" onchange="setCalibGridSize(this.value)" title="Physical Mat Reference Size (Inches)">
-                            <option value="6">GRID: 6" × 6"</option>
-                            <option value="8">GRID: 8" × 8"</option>
-                            <option value="10" selected>GRID: 10" × 10"</option>
-                            <option value="12">GRID: 12" × 12"</option>
-                            <option value="14">GRID: 14" × 14"</option>
+                        <!-- Reference Target (White Paper / Mat Grid) -->
+                        <select id="cam-grid-size-select" class="cyber-select-mini" onchange="setCalibrationTarget(this.value)" title="Reference Calibration Target">
+                            <option value="letter" selected>📄 LETTER: 8.5" × 11" (WHITE PAPER)</option>
+                            <option value="legal">📄 LEGAL: 8.5" × 14" (WHITE PAPER)</option>
+                            <option value="tabloid">📄 TABLOID: 11" × 17" (WHITE PAPER)</option>
+                            <option value="a4">📄 A4: 210 × 297 mm (WHITE PAPER)</option>
+                            <option value="10">📐 MAT GRID: 10" × 10"</option>
+                            <option value="12">📐 MAT GRID: 12" × 12"</option>
+                            <option value="8">📐 MAT GRID: 8" × 8"</option>
+                            <option value="6">📐 MAT GRID: 6" × 6"</option>
                         </select>
+
+                        <button class="cyber-mini-btn btn-auto-paper" id="btn-auto-detect-paper" onclick="autoDetectPaperSheet()" title="Automatically find the 4 corners of the white paper on your desk">✨ AUTO-FIND PAPER</button>
+                        <button class="cyber-mini-btn" id="btn-flip-paper" onclick="togglePaperOrientation()" title="Rotate Paper 90° (Portrait / Landscape)">🔄 90°</button>
 
                         <button class="cyber-mini-btn" id="btn-switch-cam" onclick="cycleNextCamera()" title="Cycle to next detected video camera">🔄 SWITCH CAMERA</button>
                         <select id="desk-cam-device-select" class="cyber-select-mini" onchange="switchDeskCamera(this.value)" title="Select Video Device"></select>
-                        <button class="cyber-mini-btn" id="btn-cam-calib-toggle" onclick="toggleCameraCalibration()">📐 CALIBRATE GRID</button>
+                        <button class="cyber-mini-btn" id="btn-cam-calib-toggle" onclick="toggleCameraCalibration()">📐 CALIBRATE PINS</button>
                         <button class="cyber-mini-btn" id="btn-restart-cam" onclick="initDeskCam()" title="Restart video stream if camera stalled">🔄 RESTART CAMERA</button>
                         <button class="cyber-action-btn btn-retake" id="btn-cam-return-live" onclick="returnToLiveCam()" style="display:none; font-size:11px; padding:3px 10px;">📹 LIVE FEED / NEXT PHOTO</button>
                     </div>
@@ -432,11 +438,15 @@
                 <div class="cam-controls-bar">
                     <!-- Live Mode Controls -->
                     <div class="cam-ctrl-group" id="cam-live-controls">
-                        <button class="cyber-action-btn btn-bambu" onclick="snapAndRectifyDeskCam()">
-                            <span class="action-icon">📸</span>
-                            <span>SNAP & RECTIFY (1:1 GRID)</span>
+                        <button class="cyber-action-btn btn-bambu" onclick="autoDetectAndSnap()" title="Automatically detect white paper edges and snap rectified 1:1 image">
+                            <span class="action-icon">✨</span>
+                            <span>AUTO-DETECT PAPER & SNAP (1:1)</span>
                         </button>
-                        <button class="cyber-mini-btn" onclick="resetCalibrationPoints()" title="Reset perspective calibration corner pins to default 10-inch box">🔄 RESET GRID CORNERS</button>
+                        <button class="cyber-action-btn" onclick="snapAndRectifyDeskCam()" title="Snap using current calibration corner pins">
+                            <span class="action-icon">📸</span>
+                            <span>SNAP (MANUAL PINS)</span>
+                        </button>
+                        <button class="cyber-mini-btn" onclick="resetCalibrationPoints()" title="Reset perspective calibration corner pins to default box">🔄 RESET PINS</button>
                         <button class="cyber-mini-btn" onclick="initDeskCam()" title="Re-initialize camera stream">🔄 RESTART CAMERA FEED</button>
                     </div>
 
