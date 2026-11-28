@@ -1251,15 +1251,21 @@ function loadWorkspaceConfig() {
                 workspaceConfig = parsed;
                 workspaceConfig.version = "1.5.1";
                 workspaceConfig.widgetRegistry = { ...DEFAULT_WORKSPACE_CONFIG.widgetRegistry, ...(workspaceConfig.widgetRegistry || {}) };
+                let migrated = false;
                 // Ensure deckinput is included in buttons module
                 const btnMod = workspaceConfig.modules.find(m => m.id === 'buttons');
                 if (btnMod && !btnMod.widgets.includes('deckinput')) {
                     btnMod.widgets.splice(1, 0, 'deckinput');
+                    migrated = true;
                 }
                 // Ensure blueprint is included in build module
                 const buildMod = workspaceConfig.modules.find(m => m.id === 'build');
                 if (buildMod && !buildMod.widgets.includes('blueprint')) {
                     buildMod.widgets.splice(1, 0, 'blueprint');
+                    migrated = true;
+                }
+                if (migrated) {
+                    saveWorkspaceConfig();
                 }
                 return;
             }
