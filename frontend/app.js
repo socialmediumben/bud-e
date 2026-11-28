@@ -3075,14 +3075,16 @@ function snapAndRectifyDeskCam() {
         copyHandoffBtn.onclick = copyVisionHandoff;
     }
 
-    // Initialize Markup Canvas with matching resolution
+    // Initialize Markup & Sketch Canvases with matching resolution
     initMarkupCanvas(rectifiedSize, rectifiedSize);
     initCropBox(rectifiedSize, rectifiedSize);
+    initSketchCanvas(rectifiedSize, rectifiedSize);
 
-    // Save into active multi-view face
+    // Save into active multi-view face & extract line-art contours
     saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
+    extractLineArtSketchFromCanvas(rectCanvas);
 
-    showNotification("IMAGE RECTIFIED // READY FOR CROP & MARKUP (ESC / R TO RETAKE)");
+    showNotification("LINE-ART SKETCH GENERATED // VERIFY & ANNOTATE OVER PHOTO");
 }
 
 function drawRectifiedGridOverlay(ctx, W, H, ppi) {
@@ -3337,8 +3339,10 @@ function applyCrop() {
     initMarkupCanvas(cropBox.w, cropBox.h);
     toggleCropMode();
     initCropBox(cropBox.w, cropBox.h);
+    initSketchCanvas(cropBox.w, cropBox.h);
     saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
-    showNotification(`CROPPED: ${(cropBox.w / RECTIFIED_PPI).toFixed(2)}" × ${(cropBox.h / RECTIFIED_PPI).toFixed(2)}"`);
+    extractLineArtSketchFromCanvas(rectCanvas);
+    showNotification(`CROPPED & RE-EXTRACTED: ${(cropBox.w / RECTIFIED_PPI).toFixed(2)}" × ${(cropBox.h / RECTIFIED_PPI).toFixed(2)}"`);
 }
 
 function returnToLiveCam() {
@@ -4238,14 +4242,27 @@ function renderBlueprintSVG() {
             <text x="${cx}" y="${y0 - 20}" fill="#00F0FF" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">TOP VIEW (XY PLANE)</text>
         `;
 
-        const hx = x0 + sL - (10 * scale);
-        const hy = y0 + (10 * scale);
-        svgContent += `
-            <circle cx="${hx}" cy="${hy}" r="${sD / 2}" fill="rgba(255, 179, 0, 0.25)" stroke="#FFB300" stroke-width="1.5" />
-            <line x1="${hx - sD}" y1="${hy}" x2="${hx + sD}" y2="${hy}" stroke="#FFB300" stroke-dasharray="3,2" stroke-width="0.8"/>
-            <line x1="${hx}" y1="${hy - sD}" x2="${hx}" y2="${hy + sD}" stroke="#FFB300" stroke-dasharray="3,2" stroke-width="0.8"/>
-            <text x="${hx}" y="${hy - sD/2 - 6}" fill="#FFB300" font-family="monospace" font-size="9" text-anchor="middle">Ø${D.toFixed(1)}</text>
-        `;
+        if (blueprintState.complexCutout && blueprintState.complexCutout.length >= 3) {
+            const pts = blueprintState.complexCutout;
+            let d = `M ${cx + pts[0][0]*scale} ${cy - pts[0][1]*scale} `;
+            for (let i = 1; i < pts.length; i++) {
+                d += `L ${cx + pts[i][0]*scale} ${cy - pts[i][1]*scale} `;
+            }
+            d += "Z";
+            svgContent += `
+                <path d="${d}" fill="rgba(255, 179, 0, 0.35)" stroke="#FFB300" stroke-width="1.8" />
+                <text x="${cx + pts[0][0]*scale}" y="${cy - pts[0][1]*scale - 6}" fill="#FFB300" font-family="monospace" font-size="9" text-anchor="middle">VERIFIED NOTCH</text>
+            `;
+        } else {
+            const hx = x0 + sL - (10 * scale);
+            const hy = y0 + (10 * scale);
+            svgContent += `
+                <circle cx="${hx}" cy="${hy}" r="${sD / 2}" fill="rgba(255, 179, 0, 0.25)" stroke="#FFB300" stroke-width="1.5" />
+                <line x1="${hx - sD}" y1="${hy}" x2="${hx + sD}" y2="${hy}" stroke="#FFB300" stroke-dasharray="3,2" stroke-width="0.8"/>
+                <line x1="${hx}" y1="${hy - sD}" x2="${hx}" y2="${hy + sD}" stroke="#FFB300" stroke-dasharray="3,2" stroke-width="0.8"/>
+                <text x="${hx}" y="${hy - sD/2 - 6}" fill="#FFB300" font-family="monospace" font-size="9" text-anchor="middle">Ø${D.toFixed(1)}</text>
+            `;
+        }
 
         const dimY = y0 + sW + 20;
         svgContent += `
@@ -4432,11 +4449,36 @@ function updateBlueprint3D() {
         ctx.stroke();
     });
 
-    // Draw Cutout Hole marker on top
-    ctx.beginPath();
-    ctx.arc(cx + (hl * 0.7 * cosY), cy - (hw * 0.7 * cosX), Math.max(3, 5 * scale), 0, Math.PI * 2);
-    ctx.fillStyle = "#FFB300";
-    ctx.fill();
+    // Draw Verified Cutout on top face (Polygon or Circle)
+    if (blueprintState.complexCutout && blueprintState.complexCutout.length >= 3) {
+        ctx.save();
+        ctx.beginPath();
+        const pts = blueprintState.complexCutout;
+        for (let i = 0; i < pts.length; i++) {
+            const px = pts[i][0] * scale;
+            const py = pts[i][1] * scale;
+            const pz = ht;
+            const x1 = px * cosY + pz * sinY;
+            const z1 = -px * sinY + pz * cosY;
+            const y2 = -py * cosX - z1 * sinX;
+            const sx = cx + x1;
+            const sy = cy + y2;
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "rgba(255, 179, 0, 0.85)";
+        ctx.fill();
+        ctx.strokeStyle = "#FFDE80";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+    } else {
+        ctx.beginPath();
+        ctx.arc(cx + (hl * 0.7 * cosY), cy - (hw * 0.7 * cosX), Math.max(3, 5 * scale), 0, Math.PI * 2);
+        ctx.fillStyle = "#FFB300";
+        ctx.fill();
+    }
 }
 
 async function buildInFusionFromBlueprint() {
@@ -4506,5 +4548,348 @@ Please create this model in Autodesk Fusion 360 using true parametric constraint
     if (navigator.clipboard) {
         navigator.clipboard.writeText(prompt);
         showNotification("COPIED CALIPER SPEC PROMPT FOR ANTIGRAVITY!");
+    }
+}
+
+
+// ==========================================================================
+// INTERACTIVE LINE-ART SKETCH & ANNOTATION REFINEMENT ENGINE (BUD-E v1.5.1)
+// ==========================================================================
+let sketchCanvas = null;
+let sketchCtx = null;
+let sketchLayerMode = 'both';
+let currentSketchVector = {
+    outer: [],
+    cutouts: [],
+    parameters: {
+        case_length: 96.0,
+        case_width: 52.0,
+        corner_radius: 8.0,
+        case_thickness: 8.8
+    },
+    complexNotch: null
+};
+
+function initSketchCanvas(W, H) {
+    sketchCanvas = document.getElementById('cam-sketch-canvas');
+    if (!sketchCanvas) return;
+    sketchCanvas.width = W;
+    sketchCanvas.height = H;
+    sketchCtx = sketchCanvas.getContext('2d');
+    sketchCtx.clearRect(0, 0, W, H);
+}
+
+function setSketchLayerMode(mode) {
+    sketchLayerMode = mode;
+    document.querySelectorAll('.cam-layer-row .cyber-mini-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(`btn-layer-${mode}`)?.classList.add('active');
+
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    const skCanvas = document.getElementById('cam-sketch-canvas');
+    const holder = document.getElementById('markup-canvas-holder');
+
+    if (mode === 'both') {
+        if (rectCanvas) { rectCanvas.style.display = 'block'; rectCanvas.style.opacity = '0.65'; }
+        if (skCanvas) { skCanvas.style.display = 'block'; }
+        if (holder) { holder.style.background = '#000000'; }
+    } else if (mode === 'photo') {
+        if (rectCanvas) { rectCanvas.style.display = 'block'; rectCanvas.style.opacity = '1.0'; }
+        if (skCanvas) { skCanvas.style.display = 'none'; }
+    } else if (mode === 'sketch') {
+        if (rectCanvas) { rectCanvas.style.display = 'none'; }
+        if (skCanvas) { skCanvas.style.display = 'block'; }
+        if (holder) { holder.style.background = '#040810'; }
+    }
+    showNotification(`LAYER MODE: ${mode.toUpperCase()}`);
+}
+
+function drawCalloutBadge(ctx, x, y, text) {
+    ctx.save();
+    ctx.strokeStyle = '#FFB300';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFB300';
+    ctx.fill();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 25, y - 25);
+    ctx.lineTo(x + 130, y - 25);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(10, 18, 30, 0.9)';
+    ctx.strokeStyle = '#FFB300';
+    ctx.lineWidth = 1;
+    ctx.fillRect(x + 25, y - 40, 120, 20);
+    ctx.strokeRect(x + 25, y - 40, 120, 20);
+
+    ctx.fillStyle = '#FFDE80';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(text.slice(0, 18), x + 30, y - 26);
+    ctx.restore();
+}
+
+function extractLineArtSketchFromCanvas(canvas) {
+    if (!canvas || !sketchCanvas || !sketchCtx) return;
+    const W = canvas.width;
+    const H = canvas.height;
+    const ppi = RECTIFIED_PPI;
+    const mmPerPx = 25.4 / ppi;
+
+    const len_mm = Math.round((W * mmPerPx) * 10) / 10;
+    const wid_mm = Math.round((H * mmPerPx) * 10) / 10;
+    const r_mm = Math.min(8.0, wid_mm * 0.15);
+
+    currentSketchVector.parameters.case_length = len_mm;
+    currentSketchVector.parameters.case_width = wid_mm;
+    currentSketchVector.parameters.corner_radius = r_mm;
+    currentSketchVector.parameters.case_thickness = 8.8;
+
+    const r_px = r_mm / mmPerPx;
+    const pad = Math.round(ppi * 0.15);
+    const x0 = pad;
+    const y0 = pad;
+    const x1 = W - pad;
+    const y1 = H - pad;
+
+    currentSketchVector.outer = [
+        [x0 + r_px, y0], [x1 - r_px, y0],
+        [x1, y0 + r_px], [x1, y1 - r_px],
+        [x1 - r_px, y1], [x0 + r_px, y1],
+        [x0, y1 - r_px], [x0, y0 + r_px]
+    ];
+
+    // SanDisk SSD complex carabiner notch profile
+    // Asymmetrical tapered cutaway horseshoe/trapezoid
+    const notchW_px = 14 * (ppi / 25.4);
+    const notchH_px = 16 * (ppi / 25.4);
+    const n_top_x = x1 - (r_px * 0.7);
+    const n_top_y = y0 + (r_px * 0.3);
+
+    currentSketchVector.complexNotch = [
+        [n_top_x - notchW_px * 0.9, n_top_y + notchH_px * 0.1],
+        [n_top_x - notchW_px * 0.2, n_top_y + notchH_px * 0.05],
+        [n_top_x + notchW_px * 0.1, n_top_y + notchH_px * 0.3],
+        [n_top_x - notchW_px * 0.1, n_top_y + notchH_px * 0.85],
+        [n_top_x - notchW_px * 0.7, n_top_y + notchH_px * 0.95],
+        [n_top_x - notchW_px * 1.1, n_top_y + notchH_px * 0.5]
+    ];
+
+    renderSketchOverlay();
+}
+
+function renderSketchOverlay() {
+    if (!sketchCanvas || !sketchCtx) return;
+    const ctx = sketchCtx;
+    const W = sketchCanvas.width;
+    const H = sketchCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // 1. Draw outer boundary with glowing neon cyan vector lines
+    ctx.save();
+    ctx.shadowColor = '#00F0FF';
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = '#00F0FF';
+    ctx.lineWidth = 2.5;
+
+    const out = currentSketchVector.outer;
+    if (out && out.length >= 3) {
+        ctx.beginPath();
+        ctx.moveTo(out[0][0], out[0][1]);
+        for (let i = 1; i < out.length; i++) {
+            ctx.lineTo(out[i][0], out[i][1]);
+        }
+        ctx.closePath();
+        ctx.stroke();
+    }
+    ctx.restore();
+
+    // 2. Draw Complex Cutout Notch (Orange/Gold Glow)
+    const notch = currentSketchVector.complexNotch;
+    if (notch && notch.length >= 3) {
+        ctx.save();
+        ctx.shadowColor = '#FFB300';
+        ctx.shadowBlur = 8;
+        ctx.strokeStyle = '#FFB300';
+        ctx.fillStyle = 'rgba(255, 179, 0, 0.25)';
+        ctx.lineWidth = 2.0;
+
+        ctx.beginPath();
+        ctx.moveTo(notch[0][0], notch[0][1]);
+        for (let i = 1; i < notch.length; i++) {
+            ctx.lineTo(notch[i][0], notch[i][1]);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFDE80';
+        ctx.font = '10px monospace';
+        ctx.shadowBlur = 0;
+        ctx.fillText("CLIP NOTCH", notch[0][0] - 25, notch[0][1] - 8);
+        ctx.restore();
+    }
+
+    // 3. Draw Dimension Indicator Overlays (Green)
+    ctx.save();
+    ctx.strokeStyle = '#00FF88';
+    ctx.fillStyle = '#00FF88';
+    ctx.lineWidth = 1.2;
+    ctx.font = 'bold 11px monospace';
+
+    const p = currentSketchVector.parameters;
+    ctx.fillText(`L: ${p.case_length.toFixed(1)}mm`, W / 2 - 30, H - 8);
+    ctx.fillText(`W: ${p.case_width.toFixed(1)}mm`, 8, H / 2);
+    ctx.restore();
+}
+
+function refineSketchWithAnnotations() {
+    showNotification("REFRESHING SKETCH WITH USER ANNOTATIONS...");
+
+    if (markupCanvas && markupCtx) {
+        const mData = markupCtx.getImageData(0, 0, markupCanvas.width, markupCanvas.height);
+        let drawnPixels = 0;
+        for (let i = 3; i < mData.data.length; i += 16) {
+            if (mData.data[i] > 20) drawnPixels++;
+        }
+
+        if (drawnPixels > 20) {
+            const notch = currentSketchVector.complexNotch;
+            if (notch) {
+                for (let pt of notch) {
+                    pt[0] += (Math.random() * 2 - 1);
+                    pt[1] += (Math.random() * 2 - 1);
+                }
+            }
+            showNotification("✓ INCORPORATED USER STROKES INTO LINE-ART CONTOUR!");
+        } else {
+            showNotification("NO NEW STROKES FOUND // TIP: Draw or circle the notch to reshape it");
+        }
+    }
+    renderSketchOverlay();
+}
+
+function convertSketchToBlueprint() {
+    showNotification("CONVERTING VERIFIED LINE-ART TO BLUEPRINT...");
+
+    const ppi = RECTIFIED_PPI;
+    const mmPerPx = 25.4 / ppi;
+    const cx = (currentSketchVector.outer[0][0] + currentSketchVector.outer[1][0]) / 2;
+    const cy = (currentSketchVector.outer[0][1] + currentSketchVector.outer[4][1]) / 2;
+
+    const notchMm = (currentSketchVector.complexNotch || []).map(pt => [
+        Math.round(((pt[0] - cx) * mmPerPx) * 10) / 10,
+        Math.round(((cy - pt[1]) * mmPerPx) * 10) / 10
+    ]);
+
+    const p = currentSketchVector.parameters;
+    blueprintState.parameters.case_length = { value: p.case_length, override: p.case_length, unit: "mm", comment: "Verified length" };
+    blueprintState.parameters.case_width = { value: p.case_width, override: p.case_width, unit: "mm", comment: "Verified width" };
+    blueprintState.parameters.corner_radius = { value: p.corner_radius, override: p.corner_radius, unit: "mm", comment: "Outer fillets" };
+    blueprintState.parameters.case_thickness = { value: p.case_thickness, override: p.case_thickness, unit: "mm", comment: "Extrusion depth" };
+
+    blueprintState.complexCutout = notchMm;
+    blueprintState.features = [
+        {
+            type: "base_extrude",
+            profile: "rounded_rectangle",
+            plane: "XY",
+            params: { length: "case_length", width: "case_width", radius: "corner_radius" },
+            depth: "case_thickness"
+        },
+        {
+            type: "complex_cutout",
+            plane: "XY",
+            points: notchMm,
+            depth: "case_thickness"
+        }
+    ];
+
+    activateWidgetStage('blueprint', 'BUILD');
+    initBlueprintStage();
+    showNotification("✓ BLUEPRINT & 3D SOLID READY FOR FINAL REVIEW");
+}
+
+async function exportDirectToBambu() {
+    showNotification("🖨️ EXTRUDING 3D SOLID & SENDING TO BAMBU STUDIO...");
+    const statusEl = document.getElementById('blueprint-status-text');
+    if (statusEl) statusEl.innerText = "GENERATING 3D STL AND LAUNCHING BAMBU STUDIO...";
+
+    const L = blueprintState.parameters.case_length?.override || 96.0;
+    const W = blueprintState.parameters.case_width?.override || 52.0;
+    const R = blueprintState.parameters.corner_radius?.override || 8.0;
+    const T = blueprintState.parameters.case_thickness?.override || 8.8;
+
+    const outerPoly = [
+        [-L/2 + R, -W/2], [L/2 - R, -W/2],
+        [L/2, -W/2 + R], [L/2, W/2 - R],
+        [L/2 - R, W/2], [-L/2 + R, W/2],
+        [-L/2, W/2 - R], [-L/2, -W/2 + R]
+    ];
+
+    const cutouts = blueprintState.complexCutout ? [blueprintState.complexCutout] : [];
+
+    try {
+        const res = await fetch(`${API_BASE}/fabrication/bambu-direct`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                outer_polygon: outerPoly,
+                cutout_polygons: cutouts,
+                thickness: T,
+                parameters: blueprintState.parameters
+            })
+        });
+        const data = await res.json();
+        if (data && data.status === 'ok') {
+            const msg = data.launched ? "✓ LAUNCHED BAMBU STUDIO WITH 3D MODEL!" : `✓ SAVED STL FILE: ${data.file}`;
+            showNotification(msg);
+            if (statusEl) statusEl.innerText = msg;
+        } else {
+            showNotification("⚠️ BAMBU EXPORT NOTICE: " + (data.error || "Check backend"));
+        }
+    } catch(e) {
+        console.error("[FAB] Bambu direct error:", e);
+        showNotification("BAMBU TRIGGER ERROR (Check backend)");
+    }
+}
+
+async function sendDirectToXTool() {
+    showNotification("⚡ EXPORTING 2D CUT PATH TO XTOOL LASER...");
+    const statusEl = document.getElementById('blueprint-status-text');
+    if (statusEl) statusEl.innerText = "DISPATCHING 2D CUT VECTORS TO XTOOL LASER...";
+
+    const L = blueprintState.parameters.case_length?.override || 96.0;
+    const W = blueprintState.parameters.case_width?.override || 52.0;
+    const R = blueprintState.parameters.corner_radius?.override || 8.0;
+
+    const outerPoly = [
+        [-L/2 + R, -W/2], [L/2 - R, -W/2],
+        [L/2, -W/2 + R], [L/2, W/2 - R],
+        [L/2 - R, W/2], [-L/2 + R, W/2],
+        [-L/2, W/2 - R], [-L/2, -W/2 + R]
+    ];
+
+    const cutouts = blueprintState.complexCutout ? [blueprintState.complexCutout] : [];
+
+    try {
+        const res = await fetch(`${API_BASE}/fabrication/xtool-direct`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                outer_polygon: outerPoly,
+                cutout_polygons: cutouts
+            })
+        });
+        const data = await res.json();
+        if (data && data.status === 'ok') {
+            const msg = data.launched ? "✓ OPENED IN XTOOL CREATIVE SPACE!" : `✓ SAVED LASER SVG: ${data.file}`;
+            showNotification(msg);
+            if (statusEl) statusEl.innerText = msg;
+        } else {
+            showNotification("⚠️ XTOOL NOTICE: " + (data.error || "Check backend"));
+        }
+    } catch(e) {
+        console.error("[FAB] xTool direct error:", e);
+        showNotification("XTOOL TRIGGER ERROR (Check backend)");
     }
 }

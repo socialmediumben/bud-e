@@ -961,6 +961,80 @@ class BudEHandler(SimpleHTTPRequestHandler):
                 'fusion_result': res
             })
 
+        elif path == '/api/fabrication/bambu-direct':
+            outer_poly = req_data.get('outer_polygon', [])
+            cutouts = req_data.get('cutout_polygons', [])
+            thickness = float(req_data.get('thickness', 8.8))
+            
+            if not outer_poly:
+                params = req_data.get('parameters', {})
+                L = float(params.get('case_length', {}).get('value', 96.0))
+                W = float(params.get('case_width', {}).get('value', 52.0))
+                R = float(params.get('corner_radius', {}).get('value', 8.0))
+                outer_poly = [
+                    [-L/2.0 + R, -W/2.0], [L/2.0 - R, -W/2.0],
+                    [L/2.0, -W/2.0 + R], [L/2.0, W/2.0 - R],
+                    [L/2.0 - R, W/2.0], [-L/2.0 + R, W/2.0],
+                    [-L/2.0, W/2.0 - R], [-L/2.0, -W/2.0 + R]
+                ]
+
+            from services.backend.stl_generator import create_extruded_binary_stl
+            captures_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures')
+            stl_path = os.path.join(captures_dir, f'bude_part_{int(time.time())}.stl')
+            ok = create_extruded_binary_stl(outer_poly, cutouts, thickness, stl_path)
+            
+            launched = False
+            bambu_exe = r'C:\Program Files\Bambu Studio\bambu-studio.exe'
+            if os.path.exists(bambu_exe) and ok:
+                try:
+                    subprocess.Popen([bambu_exe, stl_path])
+                    launched = True
+                except Exception as e:
+                    print(f"[FAB] Failed to launch Bambu Studio: {e}", flush=True)
+            elif ok:
+                try:
+                    os.startfile(stl_path)
+                    launched = True
+                except:
+                    pass
+
+            self._send_json({
+                'status': 'ok' if ok else 'error',
+                'file': stl_path,
+                'launched': launched,
+                'target': 'Bambu Studio'
+            })
+
+        elif path == '/api/fabrication/xtool-direct':
+            outer_poly = req_data.get('outer_polygon', [])
+            cutouts = req_data.get('cutout_polygons', [])
+            svg_content = req_data.get('svg', '')
+            captures_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures')
+            svg_path = os.path.join(captures_dir, f'bude_laser_{int(time.time())}.svg')
+            
+            if svg_content:
+                with open(svg_path, 'w', encoding='utf-8') as f:
+                    f.write(svg_content)
+                ok = True
+            else:
+                from services.backend.stl_generator import generate_laser_svg
+                ok = generate_laser_svg(outer_poly, cutouts, svg_path)
+            
+            launched = False
+            if ok:
+                try:
+                    os.startfile(svg_path)
+                    launched = True
+                except:
+                    pass
+                    
+            self._send_json({
+                'status': 'ok' if ok else 'error',
+                'file': svg_path,
+                'launched': launched,
+                'target': 'xTool Laser Cutter'
+            })
+
         elif path == '/api/fabrication/xtool':
             kerf = req_data.get('kerf', 0.12)
             self._send_json({

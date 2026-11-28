@@ -4139,3 +4139,69 @@ body.cyber-body {
     align-items: center;
     gap: 8px;
 }
+
+
+/* ==========================================================================
+   INTERACTIVE LINE-ART SKETCH & DIRECT-TO-FABRICATION (BUD-E v1.5.1)
+   ========================================================================== */
+#cam-sketch-canvas {
+    pointer-events: none;
+    z-index: 5;
+}
+
+#cam-markup-canvas {
+    z-index: 10;
+}
+
+.cam-layer-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0, 240, 255, 0.05);
+    padding: 4px 8px;
+    border-radius: 4px;
+    border: 1px solid rgba(0, 240, 255, 0.2);
+}
+
+.layer-lbl {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--color-cyan, #00F0FF);
+    letter-spacing: 0.5px;
+}
+
+.btn-refine-sketch {
+    background: linear-gradient(135deg, rgba(255, 179, 0, 0.25), rgba(255, 179, 0, 0.1)) !important;
+    border-color: #FFB300 !important;
+    color: #FFDE80 !important;
+    box-shadow: 0 0 10px rgba(255, 179, 0, 0.3) !important;
+}
+
+.btn-refine-sketch:hover {
+    background: linear-gradient(135deg, rgba(255, 179, 0, 0.4), rgba(255, 179, 0, 0.2)) !important;
+    box-shadow: 0 0 15px rgba(255, 179, 0, 0.6) !important;
+}
+
+.btn-direct-bambu {
+    background: linear-gradient(135deg, rgba(0, 255, 136, 0.25), rgba(0, 255, 136, 0.1)) !important;
+    border-color: #00FF88 !important;
+    color: #00FF88 !important;
+    box-shadow: 0 0 10px rgba(0, 255, 136, 0.3) !important;
+}
+
+.btn-direct-bambu:hover {
+    background: linear-gradient(135deg, rgba(0, 255, 136, 0.4), rgba(0, 255, 136, 0.2)) !important;
+    box-shadow: 0 0 16px rgba(0, 255, 136, 0.6) !important;
+}
+
+.btn-direct-xtool {
+    background: linear-gradient(135deg, rgba(255, 45, 85, 0.25), rgba(255, 45, 85, 0.1)) !important;
+    border-color: #FF2D55 !important;
+    color: #FF8095 !important;
+    box-shadow: 0 0 10px rgba(255, 45, 85, 0.3) !important;
+}
+
+.btn-direct-xtool:hover {
+    background: linear-gradient(135deg, rgba(255, 45, 85, 0.4), rgba(255, 45, 85, 0.2)) !important;
+    box-shadow: 0 0 16px rgba(255, 45, 85, 0.6) !important;
+}

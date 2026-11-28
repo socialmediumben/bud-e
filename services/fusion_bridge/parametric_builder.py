@@ -182,6 +182,31 @@ cut_feat = extrudes.addSimple(hole_profile, cut_input, adsk.fusion.FeatureOperat
 cut_feat.name = "BudE_Cutout_Hole"
 """)
 
+        elif feat_type == 'complex_cutout':
+            pts = feat.get('points', [])
+            depth_param = feat.get('depth', 'case_thickness')
+            if pts:
+                pts_code = ", ".join([f"adsk.core.Point3D.create({p[0]/10.0:.4f}, {p[1]/10.0:.4f}, 0)" for p in pts])
+                lines.append(f"""
+# Feature {idx+1}: Complex Cutout (Verified Non-Circular Profile)
+sketch_complex = sketches.add(xyPlane)
+lines_c = sketch_complex.sketchCurves.sketchLines
+constraints_c = sketch_complex.geometricConstraints
+c_pts = [{pts_code}]
+if len(c_pts) >= 3:
+    c_segs = []
+    for i in range(len(c_pts)):
+        p1 = c_pts[i]
+        p2 = c_pts[(i + 1) % len(c_pts)]
+        c_segs.append(lines_c.addByTwoPoints(p1, p2))
+    for i in range(len(c_segs)):
+        constraints_c.addCoincident(c_segs[i].endSketchPoint, c_segs[(i + 1) % len(c_segs)].startSketchPoint)
+    c_profile = sketch_complex.profiles.item(0)
+    cut_input = adsk.core.ValueInput.createByString('{depth_param}')
+    cut_feat = extrudes.addSimple(c_profile, cut_input, adsk.fusion.FeatureOperations.CutFeatureOperation)
+    cut_feat.name = "BudE_Complex_Cutout"
+""")
+
     lines.append("""
 # Fit Camera Viewport
 app.activeViewport.fit()

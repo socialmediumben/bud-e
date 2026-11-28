@@ -414,6 +414,7 @@
                     <div class="cam-markup-container" id="cam-markup-container" style="display:none;">
                         <div class="markup-canvas-holder" id="markup-canvas-holder">
                             <canvas id="cam-rectified-canvas"></canvas>
+                            <canvas id="cam-sketch-canvas" class="cam-interactive-overlay"></canvas>
                             <canvas id="cam-markup-canvas" class="cam-interactive-overlay"></canvas>
                             <!-- Crop Box Selection Element -->
                             <div id="cam-crop-box" class="cam-crop-box" style="display:none;">
@@ -441,34 +442,47 @@
 
                     <!-- Markup / Review Controls -->
                     <div class="cam-ctrl-group" id="cam-markup-controls" style="display:none; flex-direction:column; align-items:stretch; gap:8px;">
-                        <!-- Row 1: Editing & Markup Tools -->
+                        <!-- Row 0: View Layer Toggles -->
+                        <div class="cam-ctrl-row cam-layer-row">
+                            <span class="layer-lbl">VIEW LAYER:</span>
+                            <button class="cyber-mini-btn active" id="btn-layer-both" onclick="setSketchLayerMode('both')" title="Show both photo and line-art overlay">👁️ PHOTO + SKETCH</button>
+                            <button class="cyber-mini-btn" id="btn-layer-photo" onclick="setSketchLayerMode('photo')" title="Show raw rectified photograph only">🖼️ PHOTO ONLY</button>
+                            <button class="cyber-mini-btn" id="btn-layer-sketch" onclick="setSketchLayerMode('sketch')" title="Show vector line-art drawing only">✏️ SKETCH ONLY</button>
+                        </div>
+
+                        <!-- Row 1: Editing & Annotation Tools -->
                         <div class="cam-ctrl-row">
+                            <button class="cyber-mini-btn active" id="btn-tool-pen" onclick="setMarkupTool('pen')">✏️ DRAW</button>
+                            <button class="cyber-mini-btn" id="btn-tool-highlight" onclick="setMarkupTool('highlight')" title="Highlight or circle flawed/complex areas to correct">⭕ HIGHLIGHT</button>
+                            <button class="cyber-mini-btn" id="btn-tool-callout" onclick="setMarkupTool('callout')" title="Drop an annotation callout note on the sketch">🏷️ CALLOUT</button>
                             <button class="cyber-mini-btn" id="btn-tool-crop" onclick="toggleCropMode()">✂️ CROP</button>
                             <button class="cyber-mini-btn" onclick="applyCrop()">✅ APPLY CROP</button>
                             
-                            <button class="cyber-mini-btn active" id="btn-tool-pen" onclick="setMarkupTool('pen')">✏️ DRAW</button>
                             <div class="markup-color-picker">
                                 <button class="color-dot dot-cyan active" onclick="setMarkupColor('#00F0FF')" title="Cyan Pen"></button>
                                 <button class="color-dot dot-green" onclick="setMarkupColor('#00FF88')" title="Green Pen"></button>
                                 <button class="color-dot dot-yellow" onclick="setMarkupColor('#FFB300')" title="Yellow Pen"></button>
-                                <button class="color-dot dot-red" onclick="setMarkupColor('#FF2D55')" title="Red Pen"></button>
+                                <button class="color-dot dot-red" onclick="setMarkupColor('#FF2D55')" title="Red / Highlight Pen"></button>
                             </div>
-                            <button class="cyber-mini-btn" onclick="clearMarkup()">🧼 CLEAR</button>
+                            <button class="cyber-mini-btn" onclick="clearMarkup()">🧼 CLEAR MARKUP</button>
                         </div>
 
-                        <!-- Row 2: Actions & Next Photo -->
+                        <!-- Row 2: Sketch Correction & Blueprint Conversion Actions -->
                         <div class="cam-ctrl-row action-row">
                             <button class="cyber-action-btn btn-retake" onclick="returnToLiveCam()" title="Reset review and return to live camera stream (Shortcut: Esc or R)">
                                 <span class="action-icon">📸</span>
-                                <span>TAKE NEXT PICTURE / RETAKE</span>
+                                <span>RETAKE</span>
+                            </button>
+                            <button class="cyber-action-btn btn-refine-sketch" onclick="refineSketchWithAnnotations()" title="Regenerate line-art contours incorporating your annotations and drawn corrections">
+                                <span class="action-icon">🔄</span>
+                                <span>REFINE SKETCH</span>
+                            </button>
+                            <button class="cyber-action-btn btn-bambu" onclick="convertSketchToBlueprint()" title="Convert confirmed line-art sketch to dimensioned blueprint and 3D preview">
+                                <span class="action-icon">📋</span>
+                                <span>CONVERT TO BLUEPRINT (3D)</span>
                             </button>
                             <button class="cyber-mini-btn" onclick="copyVisionImageOnly()" title="Copy PNG image directly to clipboard">📋 COPY IMAGE</button>
                             <button class="cyber-mini-btn" onclick="downloadVisionImage()" title="Download rectified PNG file">💾 SAVE PNG</button>
-
-                            <button class="cyber-action-btn btn-bambu" id="btn-copy-handoff" onclick="copyVisionHandoff()">
-                                <span class="action-icon">📋</span>
-                                <span>COPY FOR ANTIGRAVITY</span>
-                            </button>
                         </div>
                     </div>
                 </div>
@@ -554,13 +568,21 @@
 
                 <!-- Bottom Status Bar -->
                 <div class="blueprint-footer-bar">
-                    <div class="blueprint-status-text" id="blueprint-status-text">READY // Adjust values with calipers or click 'BUILD IN FUSION 360'</div>
+                    <div class="blueprint-status-text" id="blueprint-status-text">READY // Adjust values with calipers or export directly to Bambu / xTool / Fusion</div>
                     <div class="blueprint-footer-actions">
                         <button class="cyber-mini-btn" onclick="copyBlueprintSpecJson()" title="Copy JSON schema for AI or records">📋 COPY SPEC JSON</button>
                         <button class="cyber-mini-btn" onclick="copyBlueprintPrompt()" title="Copy prompt with exact caliper dimensions">📋 COPY FOR ANTIGRAVITY</button>
+                        <button class="cyber-action-btn btn-direct-bambu" onclick="exportDirectToBambu()" title="Generate 3D STL/3MF and launch Bambu Studio directly without Fusion 360">
+                            <span class="action-icon">🖨️</span>
+                            <span>DIRECT TO BAMBU</span>
+                        </button>
+                        <button class="cyber-action-btn btn-direct-xtool" onclick="sendDirectToXTool()" title="Export 2D cutting vectors directly to xTool Laser without Fusion 360">
+                            <span class="action-icon">⚡</span>
+                            <span>SEND TO XTOOL</span>
+                        </button>
                         <button class="cyber-action-btn btn-bambu" onclick="buildInFusionFromBlueprint()">
                             <span class="action-icon">🚀</span>
-                            <span>COMPILE & BUILD IN FUSION 360</span>
+                            <span>BUILD IN FUSION 360</span>
                         </button>
                     </div>
                 </div>
