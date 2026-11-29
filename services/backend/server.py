@@ -198,15 +198,7 @@ agent_instance = BudEAgent(fusion_client)
 current_mode = "push_to_talk"  # 'active_listen' | 'push_to_talk' | 'mute_all'
 
 # Demo fallback parameters if Fusion is offline
-demo_parameters = [
-    {"name": "box_length", "expression": "120.0 mm", "value": 12.0, "unit": "mm", "comment": "Overall length"},
-    {"name": "box_width", "expression": "75.0 mm", "value": 7.5, "unit": "mm", "comment": "Overall width"},
-    {"name": "box_height", "expression": "40.0 mm", "value": 4.0, "unit": "mm", "comment": "Height"},
-    {"name": "wall_thickness", "expression": "3.0 mm", "value": 0.3, "unit": "mm", "comment": "Perimeter thickness"},
-    {"name": "corner_fillet", "expression": "5.0 mm", "value": 0.5, "unit": "mm", "comment": "Outer corner radius"},
-    {"name": "hole_dia", "expression": "3.2 mm", "value": 0.32, "unit": "mm", "comment": "M3 clearance hole"},
-    {"name": "laser_kerf", "expression": "0.12 mm", "value": 0.012, "unit": "mm", "comment": "xTool P2S kerf offset"}
-]
+demo_parameters = []
 
 
 def get_native_clipboard():
@@ -1344,37 +1336,21 @@ output = 'Camera reoriented to {preset}'
                 except Exception as e:
                     print(f"[VISION AI] Gemini vision error: {e}", flush=True)
 
-            # Fallback hardware catalog matcher
+            # Fallback if AI identification did not resolve a model
             if not result or not result.get('identified'):
-                ratio = max(det_l, det_w) / max(0.1, min(det_l, det_w))
-                if 1.45 <= ratio <= 2.2 and has_notch:
-                    result = {
-                        "identified": True,
-                        "manufacturer": "SanDisk",
-                        "model": "Extreme Portable SSD (V2, 1TB-4TB)",
-                        "nominal_dimensions": {
-                            "length_mm": 100.54,
-                            "width_mm": 52.42,
-                            "thickness_mm": 8.95,
-                            "corner_radius_mm": 9.5
-                        },
-                        "features": [
-                            {"type": "cutout", "name": "Carabiner Lanyard Loop", "shape": "rounded_trapezoid"}
-                        ],
-                        "notes": "Official Western Digital / SanDisk nominal CAD casing dimensions."
-                    }
-                else:
-                    result = {
-                        "identified": False,
-                        "manufacturer": "Custom Workshop Object",
-                        "model": f"Rectangular Enclosure ({round(det_l, 1)} × {round(det_w, 1)} mm)",
-                        "nominal_dimensions": {
-                            "length_mm": round(det_l, 1),
-                            "width_mm": round(det_w, 1),
-                            "thickness_mm": 8.8,
-                            "corner_radius_mm": 8.0
-                        }
-                    }
+                result = {
+                    "identified": False,
+                    "manufacturer": "Workshop",
+                    "model": f"Desk Item ({round(det_l, 1)} × {round(det_w, 1)} mm)",
+                    "nominal_dimensions": {
+                        "length_mm": round(det_l, 1),
+                        "width_mm": round(det_w, 1),
+                        "thickness_mm": 20.0,
+                        "corner_radius_mm": 0.0
+                    },
+                    "features": [],
+                    "notes": "Optical measurements from paper calibration grid."
+                }
 
             self._send_json({'status': 'ok', 'spec': result})
 

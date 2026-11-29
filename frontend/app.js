@@ -4902,11 +4902,26 @@ function renderBlueprintSVG() {
         return;
     }
 
-    const L = blueprintState.parameters.case_length?.override || 96.0;
-    const W = blueprintState.parameters.case_width?.override || 52.0;
-    const T = blueprintState.parameters.case_thickness?.override || 8.8;
-    const R = blueprintState.parameters.corner_radius?.override || 8.0;
-    const D = blueprintState.parameters.lanyard_hole_dia?.override || 9.5;
+    const pValues = Object.values(blueprintState.parameters).map(p => Number(p.override !== undefined ? p.override : p.value) || 0);
+
+    // Dynamic dimension resolver (no hardcoded case defaults)
+    function resolveDim(...names) {
+        for (const n of names) {
+            for (const [k, p] of Object.entries(blueprintState.parameters)) {
+                if (k.toLowerCase() === n.toLowerCase() || k.toLowerCase().includes(n.toLowerCase())) {
+                    const v = Number(p.override !== undefined ? p.override : p.value);
+                    if (!isNaN(v) && v > 0) return v;
+                }
+            }
+        }
+        return null;
+    }
+
+    const L = resolveDim('length', 'len', 'long', 'x') || pValues[0] || 50.0;
+    const W = resolveDim('width', 'wide', 'dia', 'y') || pValues[1] || (L * 0.6);
+    const T = resolveDim('thickness', 'thick', 'height', 'depth', 'z') || pValues[2] || 15.0;
+    const R = resolveDim('radius', 'fillet', 'round') || 0.0;
+    const D = resolveDim('hole', 'lanyard', 'cutout', 'bore');
 
     const mode = blueprintState.drawMode;
     let svgContent = '';
@@ -4957,7 +4972,8 @@ function renderBlueprintSVG() {
                 <path d="${d}" fill="rgba(255, 179, 0, 0.35)" stroke="#FFB300" stroke-width="1.8" />
                 <text x="${cx + pts[0][0]*scale}" y="${cy - pts[0][1]*scale - 6}" fill="#FFB300" font-family="monospace" font-size="9" text-anchor="middle">VERIFIED NOTCH</text>
             `;
-        } else {
+        } else if (D) {
+            const sD = D * scale;
             const hx = x0 + sL - (10 * scale);
             const hy = y0 + (10 * scale);
             svgContent += `
@@ -5107,9 +5123,21 @@ function updateBlueprint3D() {
         return;
     }
 
-    const L = (blueprintState.parameters.case_length?.override || 96.0);
-    const Wd = (blueprintState.parameters.case_width?.override || 52.0);
-    const T = (blueprintState.parameters.case_thickness?.override || 8.8);
+    const pVals = Object.values(blueprintState.parameters).map(p => Number(p.override !== undefined ? p.override : p.value) || 0);
+    function resDim(...names) {
+        for (const n of names) {
+            for (const [k, p] of Object.entries(blueprintState.parameters)) {
+                if (k.toLowerCase() === n.toLowerCase() || k.toLowerCase().includes(n.toLowerCase())) {
+                    const v = Number(p.override !== undefined ? p.override : p.value);
+                    if (!isNaN(v) && v > 0) return v;
+                }
+            }
+        }
+        return null;
+    }
+    const L = resDim('length', 'len', 'long', 'x') || pVals[0] || 50.0;
+    const Wd = resDim('width', 'wide', 'dia', 'y') || pVals[1] || (L * 0.6);
+    const T = resDim('thickness', 'thick', 'height', 'depth', 'z') || pVals[2] || 15.0;
 
     const scale = (Math.min(W, H) / 180) * bp3d.zoom;
     const cx = W / 2;
@@ -5119,10 +5147,37 @@ function updateBlueprint3D() {
     const hw = (Wd / 2) * scale;
     const ht = (T / 2) * scale;
 
-    const vertices = [
-        [-hl, -hw, -ht], [hl, -hw, -ht], [hl, hw, -ht], [-hl, hw, -ht],
-        [-hl, -hw,  ht], [hl, -hw,  ht], [hl, hw,  ht], [-hl, hw,  ht]
-    ];
+    const rawR = (blueprintState.parameters.corner_radius?.override || 0.0);
+    const rad = Math.min(Math.max(0, rawR), Math.min(L, Wd) / 2.0 - 0.2) * scale;
+
+    let base2D = [];
+    if (rad > 0.5) {
+        const segs = 4;
+        const corners = [
+            { cx: hl - rad, cy: hw - rad, startA: 0 },
+            { cx: -hl + rad, cy: hw - rad, startA: Math.PI / 2 },
+            { cx: -hl + rad, cy: -hw + rad, startA: Math.PI },
+            { cx: hl - rad, cy: -hw + rad, startA: (3 * Math.PI) / 2 }
+        ];
+        for (let ci = 0; ci < corners.length; ci++) {
+            const c = corners[ci];
+            for (let s = 0; s < segs; s++) {
+                const a = c.startA + (s / segs) * (Math.PI / 2);
+                base2D.push([c.cx + rad * Math.cos(a), c.cy + rad * Math.sin(a)]);
+            }
+        }
+    } else {
+        base2D = [[hl, hw], [-hl, hw], [-hl, -hw], [hl, -hw]];
+    }
+
+    const N = base2D.length;
+    const vertices = [];
+    for (let i = 0; i < N; i++) {
+        vertices.push([base2D[i][0], base2D[i][1], -ht]);
+    }
+    for (let i = 0; i < N; i++) {
+        vertices.push([base2D[i][0], base2D[i][1], ht]);
+    }
 
     const cosY = Math.cos(bp3d.rotY), sinY = Math.sin(bp3d.rotY);
     const cosX = Math.cos(bp3d.rotX), sinX = Math.sin(bp3d.rotX);
@@ -5135,17 +5190,25 @@ function updateBlueprint3D() {
         return [cx + x1, cy + y2, z2];
     });
 
-    const faces = [
-        { idx: [0, 1, 2, 3], col: "rgba(0, 240, 255, 0.25)" },
-        { idx: [4, 5, 6, 7], col: "rgba(0, 240, 255, 0.45)" },
-        { idx: [0, 1, 5, 4], col: "rgba(0, 200, 220, 0.35)" },
-        { idx: [2, 3, 7, 6], col: "rgba(0, 180, 200, 0.20)" },
-        { idx: [0, 3, 7, 4], col: "rgba(0, 160, 180, 0.30)" },
-        { idx: [1, 2, 6, 5], col: "rgba(0, 220, 240, 0.40)" }
-    ];
+    const faces = [];
+    const bottomIdx = [];
+    for (let i = 0; i < N; i++) bottomIdx.push(i);
+    faces.push({ idx: bottomIdx, col: "rgba(0, 240, 255, 0.22)" });
+
+    const topIdx = [];
+    for (let i = 0; i < N; i++) topIdx.push(N + i);
+    faces.push({ idx: topIdx, col: "rgba(0, 240, 255, 0.45)" });
+
+    for (let i = 0; i < N; i++) {
+        const next = (i + 1) % N;
+        faces.push({
+            idx: [i, next, N + next, N + i],
+            col: (i % 2 === 0) ? "rgba(0, 210, 235, 0.32)" : "rgba(0, 190, 215, 0.28)"
+        });
+    }
 
     faces.forEach(f => {
-        f.depth = f.idx.reduce((acc, i) => acc + proj[i][2], 0) / 4;
+        f.depth = f.idx.reduce((acc, i) => acc + proj[i][2], 0) / f.idx.length;
     });
     faces.sort((a, b) => a.depth - b.depth);
 
@@ -5159,7 +5222,7 @@ function updateBlueprint3D() {
         ctx.fillStyle = f.col;
         ctx.fill();
         ctx.strokeStyle = "#00F0FF";
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.0;
         ctx.stroke();
     });
 
@@ -5243,25 +5306,18 @@ function copyBlueprintSpecJson() {
 }
 
 function copyBlueprintPrompt() {
-    const L = blueprintState.parameters.case_length?.override || 96.0;
-    const W = blueprintState.parameters.case_width?.override || 52.0;
-    const T = blueprintState.parameters.case_thickness?.override || 8.8;
-    const R = blueprintState.parameters.corner_radius?.override || 8.0;
-    const D = blueprintState.parameters.lanyard_hole_dia?.override || 9.5;
-
-    const prompt = `BUD-E BLUEPRINT SPECIFICATION // PARAMETRIC CAD REQUEST
-Verified Caliper Dimensions:
-- Length: ${L.toFixed(1)} mm
-- Width: ${W.toFixed(1)} mm
-- Thickness / Extrude Depth: ${T.toFixed(1)} mm
-- Corner Fillet Radius: ${R.toFixed(1)} mm
-- Cutout Hole Diameter: ${D.toFixed(1)} mm
-
-Please create this model in Autodesk Fusion 360 using true parametric constraints (SketchDimension linked to UserParameter expressions). Ensure no unconstrained sketches or hardcoded coordinates.`;
-
+    if (!blueprintState.parameters || Object.keys(blueprintState.parameters).length === 0) {
+        showNotification("NO PARAMETERS DEFINED TO COPY");
+        return;
+    }
+    const lines = Object.entries(blueprintState.parameters).map(([k, p]) => {
+        const val = p.override !== undefined ? p.override : p.value;
+        return `- ${k}: ${val} ${p.unit || 'mm'} (${p.comment || ''})`;
+    }).join('\n');
+    const prompt = `BUD-E BLUEPRINT SPECIFICATION // PARAMETRIC CAD REQUEST\nVerified Dimensions:\n${lines}\n\nPlease create this model in Autodesk Fusion 360 using true parametric constraints.`;
     if (navigator.clipboard) {
         navigator.clipboard.writeText(prompt);
-        showNotification("COPIED CALIPER SPEC PROMPT FOR ANTIGRAVITY!");
+        showNotification("COPIED SPEC PROMPT FOR ANTIGRAVITY!");
     }
 }
 
@@ -5275,12 +5331,7 @@ let sketchLayerMode = 'both';
 let currentSketchVector = {
     outer: [],
     cutouts: [],
-    parameters: {
-        case_length: 96.0,
-        case_width: 52.0,
-        corner_radius: 8.0,
-        case_thickness: 8.8
-    },
+    parameters: {},
     complexNotch: null
 };
 
@@ -5501,9 +5552,9 @@ function extractLineArtSketchFromCanvas(canvas) {
     const scaleY = H / gridH;
 
     let minX = gridW, maxX = 0, minY = gridH, maxY = 0;
-    let detectedLength_mm = 96.0;
-    let detectedWidth_mm = 52.0;
-    let detectedRadius_mm = 8.0;
+    let detectedLength_mm = 0;
+    let detectedWidth_mm = 0;
+    let detectedRadius_mm = 0;
     let outerPolygon = [];
     let detectedNotch = null;
 
@@ -5648,24 +5699,22 @@ function extractLineArtSketchFromCanvas(canvas) {
             detectedNotch = null;
             showNotification(`✓ SILHOUETTE TRACED: ${detectedLength_mm}mm × ${detectedWidth_mm}mm`);
         }
+        currentSketchVector.parameters = {
+            length: { value: detectedLength_mm, override: detectedLength_mm, unit: "mm", comment: "Optical length" },
+            width: { value: detectedWidth_mm, override: detectedWidth_mm, unit: "mm", comment: "Optical width" },
+            thickness: { value: 20.0, override: 20.0, unit: "mm", comment: "Estimated depth" },
+            corner_radius: { value: detectedRadius_mm, override: detectedRadius_mm, unit: "mm", comment: "Corner radius" }
+        };
+        currentSketchVector.outer = outerPolygon;
+        currentSketchVector.complexNotch = detectedNotch;
     } else {
-        const cX = W / 2, cY = H / 2;
-        const bW = (96.0 / mmPerPx) / 2;
-        const bH = (52.0 / mmPerPx) / 2;
-        outerPolygon = [
-            [cX - bW, cY - bH], [cX + bW, cY - bH],
-            [cX + bW, cY + bH], [cX - bW, cY + bH]
-        ];
+        outerPolygon = [];
         detectedNotch = null;
+        currentSketchVector.outer = [];
+        currentSketchVector.complexNotch = null;
+        currentSketchVector.parameters = {};
         showNotification("NO OBJECT DETECTED // ADJUST THRESHOLD SLIDER OR CHECK CONTRAST");
     }
-
-    currentSketchVector.parameters.case_length = detectedLength_mm;
-    currentSketchVector.parameters.case_width = detectedWidth_mm;
-    currentSketchVector.parameters.corner_radius = detectedRadius_mm;
-    currentSketchVector.parameters.case_thickness = 8.8;
-    currentSketchVector.outer = outerPolygon;
-    currentSketchVector.complexNotch = detectedNotch;
 
     // If mask preview is active, render the binary mask directly
     if (isMaskPreviewActive) {
@@ -5945,11 +5994,25 @@ function convertSketchToBlueprint() {
         ])
         : null;
 
-    const p = currentSketchVector.parameters;
-    blueprintState.parameters.case_length = { value: p.case_length, override: p.case_length, unit: "mm", comment: "Verified length" };
-    blueprintState.parameters.case_width = { value: p.case_width, override: p.case_width, unit: "mm", comment: "Verified width" };
-    blueprintState.parameters.corner_radius = { value: p.corner_radius, override: p.corner_radius, unit: "mm", comment: "Outer fillets" };
-    blueprintState.parameters.case_thickness = { value: p.case_thickness, override: p.case_thickness, unit: "mm", comment: "Extrusion depth" };
+    const p = currentSketchVector.parameters || {};
+    blueprintState.parameters = {};
+    if (Object.keys(p).length > 0) {
+        Object.entries(p).forEach(([k, item]) => {
+            if (typeof item === 'object' && item !== null && item.value !== undefined) {
+                blueprintState.parameters[k] = { ...item };
+            } else if (typeof item === 'number') {
+                blueprintState.parameters[k] = { value: item, override: item, unit: "mm", comment: "Optical measurement" };
+            }
+        });
+    } else {
+        const measuredL = isFinite(bMaxX - bMinX) ? Math.round((bMaxX - bMinX) * mmPerPx * 10) / 10 : 50.0;
+        const measuredW = isFinite(bMaxY - bMinY) ? Math.round((bMaxY - bMinY) * mmPerPx * 10) / 10 : 30.0;
+        blueprintState.parameters = {
+            length: { value: measuredL, override: measuredL, unit: "mm", comment: "Measured length" },
+            width: { value: measuredW, override: measuredW, unit: "mm", comment: "Measured width" },
+            thickness: { value: 20.0, override: 20.0, unit: "mm", comment: "Estimated depth" }
+        };
+    }
 
     blueprintState.complexCutout = notchMm;
     blueprintState.features = [

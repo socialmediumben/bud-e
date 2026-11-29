@@ -31,35 +31,11 @@ def analyze_orthophoto(image_path: str, scale_ppi: float = 100.0) -> Dict[str, A
 
     # Fallback if OpenCV is not installed in the active python environment
     if not OPENCV_AVAILABLE:
-        # Provide robust default parametric schema
         return {
-            "status": "ok",
-            "method": "fallback_estimation",
-            "parameters": {
-                "case_length": {"value": 96.0, "unit": "mm", "comment": "Overall body length"},
-                "case_width": {"value": 52.0, "unit": "mm", "comment": "Overall body width"},
-                "case_thickness": {"value": 8.8, "unit": "mm", "comment": "Body thickness"},
-                "corner_radius": {"value": 8.0, "unit": "mm", "comment": "Outer corner fillets"},
-                "lanyard_hole_dia": {"value": 9.5, "unit": "mm", "comment": "Lanyard hole cutout"}
-            },
-            "features": [
-                {
-                    "type": "base_extrude",
-                    "profile": "rounded_rectangle",
-                    "plane": "XY",
-                    "params": {"length": "case_length", "width": "case_width", "radius": "corner_radius"},
-                    "depth": "case_thickness"
-                },
-                {
-                    "type": "cutout_hole",
-                    "plane": "XY",
-                    "diameter": "lanyard_hole_dia",
-                    "offset_from": "top_right",
-                    "offset_x": 10.0,
-                    "offset_y": 10.0,
-                    "depth": "case_thickness"
-                }
-            ]
+            "status": "error",
+            "error": "OpenCV (cv2) not installed in Python environment. Contour extraction requires OpenCV or camera client-side vectorization.",
+            "parameters": {},
+            "features": []
         }
 
     # OpenCV Sub-pixel Contour Extraction
