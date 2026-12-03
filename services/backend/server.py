@@ -18,6 +18,7 @@ from ctypes import wintypes
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import urllib.parse
 import urllib.request
+import ssl
 
 def get_primary_local_ip() -> str:
     """Returns the primary non-loopback local network IP (e.g. 192.168.x.x) for LAN clients."""
@@ -105,10 +106,23 @@ def get_hud_context():
         cur_mod = active_hud_state.get("active_module", "BUILD")
         cur_wid = active_hud_state.get("active_widget", "blueprint")
 
-    cam_top_path = os.path.join(SCRATCH_DIR, 'captures', 'multiview', 'top_latest.png')
+    multiview_dir = os.path.join(SCRATCH_DIR, 'captures', 'multiview')
+    cam_views = {}
+    for face in ('top', 'front', 'back', 'left', 'right', 'bottom'):
+        fp = os.path.join(multiview_dir, f'{face}_latest.png')
+        if os.path.exists(fp):
+            cam_views[face] = fp
+    cam_top_path = cam_views.get('top')
     desk_latest_path = os.path.join(SCRATCH_DIR, 'captures', 'desk_vision_latest.png')
-    has_cam = os.path.exists(cam_top_path) or os.path.exists(desk_latest_path)
-    cam_img_path = cam_top_path if os.path.exists(cam_top_path) else (desk_latest_path if os.path.exists(desk_latest_path) else None)
+    has_cam = bool(cam_views) or os.path.exists(desk_latest_path)
+    cam_img_path = cam_top_path or (desk_latest_path if os.path.exists(desk_latest_path) else (next(iter(cam_views.values()), None)))
+
+    notepad_meta = {}
+    try:
+        synced = sync_icue_notepad_if_newer(SCRATCH_DIR, force=False)
+        notepad_meta = synced if isinstance(synced, dict) else load_notepad_meta(SCRATCH_DIR)
+    except Exception:
+        pass
 
     notepad_file = os.path.join(SCRATCH_DIR, 'notepad_latest.png')
     has_notepad = os.path.exists(notepad_file)
@@ -131,11 +145,16 @@ def get_hud_context():
         },
         "camera": {
             "has_capture": has_cam,
-            "top_view_image": cam_img_path
+            "top_view_image": cam_img_path,
+            "latest_image": desk_latest_path if os.path.exists(desk_latest_path) else cam_img_path,
+            "views": cam_views
         },
         "notepad": {
             "has_notes": has_notepad,
-            "notes_image": notepad_file if has_notepad else None
+            "notes_image": notepad_file if has_notepad else None,
+            "source": notepad_meta.get("source"),
+            "updated_at": notepad_meta.get("updated_at"),
+            "notes_text": notepad_meta.get("text")
         },
         "fusion": {
             "is_connected": getattr(fusion_client, 'is_connected', False) if 'fusion_client' in globals() else False,
@@ -153,10 +172,33 @@ def update_hud_state_file():
     except Exception as e:
         pass
 
+sys.path.insert(0, CURRENT_DIR)
 sys.path.insert(0, PROJECT_ROOT)
 sys.path.insert(0, FUSION_BRIDGE_DIR)
 from client import BudEFusionClient
 from agent import BudEAgent, load_config
+from icue_notepad import (
+    sync_icue_notepad_if_newer,
+    save_direct_notepad_sync,
+    load_notepad_meta,
+    get_icue_doodle_latest_mtime,
+)
+
+def icue_notepad_watcher_loop():
+    """Background watcher that keeps scratch/notepad_latest.png synced with Corsair iCUE Doodle Pad."""
+    last_seen_mtime = 0.0
+    while True:
+        try:
+            mt = get_icue_doodle_latest_mtime()
+            if mt > last_seen_mtime + 0.01:
+                meta = sync_icue_notepad_if_newer(SCRATCH_DIR, force=False)
+                if meta:
+                    last_seen_mtime = float(meta.get("icue_mtime", mt))
+                    update_hud_state_file()
+                    print(f"[ICUE-NOTEPAD] Synced doodle ({meta.get('size_bytes', 0)} bytes) -> scratch/notepad_latest.png", flush=True)
+        except Exception as e:
+            print(f"[ICUE-NOTEPAD] Watcher error: {e}", flush=True)
+        time.sleep(2.0)
 
 # --- Windows Clipboard Setup ---
 user32 = ctypes.windll.user32
@@ -222,22 +264,236 @@ def get_native_clipboard():
 
 
 def set_native_clipboard(text: str):
-    """Write text to Windows clipboard."""
+    """Write text to Windows clipboard with retry and PowerShell fallback."""
+    for _ in range(5):
+        opened = False
+        try:
+            if user32.OpenClipboard(None):
+                opened = True
+                user32.EmptyClipboard()
+                encoded = text.encode('utf-16-le') + b'\x00\x00'
+                h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+                ptr = kernel32.GlobalLock(h_mem)
+                ctypes.memmove(ptr, encoded, len(encoded))
+                kernel32.GlobalUnlock(h_mem)
+                if user32.SetClipboardData(CF_UNICODETEXT, h_mem):
+                    return True
+        except Exception as e:
+            print(f"[CLIPBOARD] Win32 write error: {e}", flush=True)
+        finally:
+            if opened:
+                user32.CloseClipboard()
+        time.sleep(0.03)
+
+    # Fallback via Windows native clip.exe (UTF-16LE with BOM or PowerShell Set-Clipboard)
     try:
-        if not user32.OpenClipboard(None):
-            return False
-        user32.EmptyClipboard()
-        encoded = text.encode('utf-16-le') + b'\x00\x00'
-        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
-        ptr = kernel32.GlobalLock(h_mem)
-        ctypes.memmove(ptr, encoded, len(encoded))
-        kernel32.GlobalUnlock(h_mem)
-        user32.SetClipboardData(CF_UNICODETEXT, h_mem)
+        proc = subprocess.run(
+            ['powershell', '-NoProfile', '-Command', '[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $input | Out-String | Set-Clipboard'],
+            input=text.encode('utf-8'),
+            capture_output=True,
+            timeout=2.0
+        )
+        return proc.returncode == 0
+    except Exception as e:
+        print(f"[CLIPBOARD] Fallback write error: {e}", flush=True)
+        return False
+
+
+# --- Native Windows Camera Bridge (DirectShow -> HTTP :8089, zero browser permissions needed) ---
+_cam_bridge_proc = None
+_cam_bridge_lock = threading.Lock()
+CAM_BRIDGE_PORT = 8089
+
+def ensure_cam_bridge() -> bool:
+    """Ensures bude_cam_bridge.exe is listening on 127.0.0.1:8089."""
+    global _cam_bridge_proc
+    try:
+        s = socket.create_connection(('127.0.0.1', CAM_BRIDGE_PORT), timeout=0.15)
+        s.close()
         return True
     except Exception:
+        pass
+    with _cam_bridge_lock:
+        try:
+            s = socket.create_connection(('127.0.0.1', CAM_BRIDGE_PORT), timeout=0.15)
+            s.close()
+            return True
+        except Exception:
+            pass
+        exe_path = os.path.join(CURRENT_DIR, 'bude_cam_bridge.exe')
+        if not os.path.exists(exe_path):
+            print(f"[CAM-BRIDGE] Executable not found: {exe_path}", flush=True)
+            return False
+        try:
+            creationflags = 0x08000000 # CREATE_NO_WINDOW
+            _cam_bridge_proc = subprocess.Popen(
+                [exe_path, str(CAM_BRIDGE_PORT)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags
+            )
+            for _ in range(25):
+                time.sleep(0.1)
+                try:
+                    s = socket.create_connection(('127.0.0.1', CAM_BRIDGE_PORT), timeout=0.15)
+                    s.close()
+                    print(f"[CAM-BRIDGE] Native camera bridge online on 127.0.0.1:{CAM_BRIDGE_PORT}", flush=True)
+                    return True
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[CAM-BRIDGE] Launch failed: {e}", flush=True)
         return False
-    finally:
-        user32.CloseClipboard()
+
+# --- Native Windows HID Caliper Bridge (Bypasses iCUE WS_EX_NOACTIVATE focus block) ---
+_caliper_bridge_proc = None
+_caliper_bridge_lock = threading.Lock()
+CALIPER_BRIDGE_PORT = 8090
+
+def ensure_caliper_bridge() -> bool:
+    """Ensures bude_caliper_bridge.exe is listening on 127.0.0.1:8090."""
+    global _caliper_bridge_proc
+    try:
+        s = socket.create_connection(('127.0.0.1', CALIPER_BRIDGE_PORT), timeout=0.15)
+        s.close()
+        return True
+    except Exception:
+        pass
+    with _caliper_bridge_lock:
+        try:
+            s = socket.create_connection(('127.0.0.1', CALIPER_BRIDGE_PORT), timeout=0.15)
+            s.close()
+            return True
+        except Exception:
+            pass
+        exe_path = os.path.join(CURRENT_DIR, 'bude_caliper_bridge.exe')
+        if not os.path.exists(exe_path):
+            print(f"[CALIPER-BRIDGE] Executable not found: {exe_path}", flush=True)
+            return False
+        try:
+            creationflags = 0x08000000 # CREATE_NO_WINDOW
+            _caliper_bridge_proc = subprocess.Popen(
+                [exe_path, str(CALIPER_BRIDGE_PORT)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags
+            )
+            for _ in range(25):
+                time.sleep(0.1)
+                try:
+                    s = socket.create_connection(('127.0.0.1', CALIPER_BRIDGE_PORT), timeout=0.15)
+                    s.close()
+                    print(f"[CALIPER-BRIDGE] Native caliper receiver online on 127.0.0.1:{CALIPER_BRIDGE_PORT}", flush=True)
+                    return True
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[CALIPER-BRIDGE] Launch failed: {e}", flush=True)
+        return False
+
+# --- Corsair Xeneon Edge Typing Mode (Temporary WS_EX_NOACTIVATE Toggle) ---
+_edge_typing_lock = threading.Lock()
+_edge_typing_active = False
+
+def find_icue_edge_hwnd() -> int:
+    """Finds the Corsair Xeneon Edge Widget View overlay window (720x2560 or 2560x720)."""
+    try:
+        hDesk = user32.OpenDesktopW('default', 0, False, 0x10000000)
+        if not hDesk:
+            return 0
+        user32.SetThreadDesktop(hDesk)
+        found = [0]
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def cb(hwnd, lp):
+            if user32.IsWindowVisible(hwnd):
+                t = get_window_title(hwnd)
+                if t == 'iCUE':
+                    cls_buf = ctypes.create_unicode_buffer(256)
+                    user32.GetClassNameW(hwnd, cls_buf, 256)
+                    r = wintypes.RECT()
+                    user32.GetWindowRect(hwnd, ctypes.byref(r))
+                    w, h = r.right - r.left, r.bottom - r.top
+                    if 'ToolSaveBits' in cls_buf.value or (w == 720 and h == 2560) or (w == 2560 and h == 720):
+                        found[0] = hwnd
+                        return False
+            return True
+        user32.EnumDesktopWindows(hDesk, WNDENUMPROC(cb), 0)
+        user32.CloseDesktop(hDesk)
+        return found[0]
+    except Exception as e:
+        print(f"[EDGE-TYPE] Error finding Xeneon Edge window: {e}", flush=True)
+        return 0
+
+def enable_edge_typing_mode() -> dict:
+    """Temporarily clears WS_EX_NOACTIVATE on the Corsair Xeneon Edge widget window so your physical
+    keyboard can type into Antigravity Remote / web inputs, and automatically re-applies WS_EX_NOACTIVATE
+    as soon as you click back onto another app on your main monitor."""
+    global _edge_typing_active
+    GWL_EXSTYLE = -20
+    WS_EX_NOACTIVATE = 0x08000000
+
+    hwnd = find_icue_edge_hwnd()
+    if not hwnd:
+        return {'status': 'error', 'error': 'Corsair Xeneon Edge widget window not found'}
+
+    try:
+        hDesk = user32.OpenDesktopW('default', 0, False, 0x10000000)
+        if hDesk:
+            user32.SetThreadDesktop(hDesk)
+
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if ex_style & WS_EX_NOACTIVATE:
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style & ~WS_EX_NOACTIVATE)
+
+        # Bring Xeneon Edge to keyboard focus
+        focus_window(hwnd)
+        if hDesk:
+            user32.CloseDesktop(hDesk)
+
+        def _restore_when_unfocused(target_hwnd):
+            global _edge_typing_active
+            with _edge_typing_lock:
+                if _edge_typing_active:
+                    return
+                _edge_typing_active = True
+            try:
+                # Wait up to 3s for Edge window to settle as foreground, then watch until user clicks away
+                time.sleep(1.5)
+                start_t = time.time()
+                while time.time() - start_t < 300: # 5 min safety cap
+                    hD = user32.OpenDesktopW('default', 0, False, 0x10000000)
+                    if hD:
+                        user32.SetThreadDesktop(hD)
+                    fg = user32.GetForegroundWindow()
+                    if hD:
+                        user32.CloseDesktop(hD)
+                    if fg != target_hwnd and fg != 0:
+                        # User clicked back onto Fusion 360 or another desktop window -> restore NOACTIVATE!
+                        hD2 = user32.OpenDesktopW('default', 0, False, 0x10000000)
+                        if hD2:
+                            user32.SetThreadDesktop(hD2)
+                        cur_ex = user32.GetWindowLongW(target_hwnd, GWL_EXSTYLE)
+                        user32.SetWindowLongW(target_hwnd, GWL_EXSTYLE, cur_ex | WS_EX_NOACTIVATE)
+                        if hD2:
+                            user32.CloseDesktop(hD2)
+                        print(f"[EDGE-TYPE] Restored WS_EX_NOACTIVATE on Xeneon Edge (HWND {target_hwnd})", flush=True)
+                        return
+                    time.sleep(0.25)
+                # Safety timeout fallback: always restore WS_EX_NOACTIVATE
+                cur_ex = user32.GetWindowLongW(target_hwnd, GWL_EXSTYLE)
+                user32.SetWindowLongW(target_hwnd, GWL_EXSTYLE, cur_ex | WS_EX_NOACTIVATE)
+            except Exception as ex:
+                print(f"[EDGE-TYPE] Watcher error: {ex}", flush=True)
+            finally:
+                with _edge_typing_lock:
+                    _edge_typing_active = False
+
+        threading.Thread(target=_restore_when_unfocused, args=(hwnd,), daemon=True).start()
+        print(f"[EDGE-TYPE] Keyboard typing unlocked on Xeneon Edge (HWND {hwnd})", flush=True)
+        return {'status': 'ok', 'hwnd': hwnd, 'message': 'Xeneon Edge keyboard input unlocked! Click any other window to restore No-Activate mode.'}
+    except Exception as e:
+        print(f"[EDGE-TYPE] Error unlocking typing mode: {e}", flush=True)
+        return {'status': 'error', 'error': str(e)}
 
 
 def simulate_paste():
@@ -749,22 +1005,25 @@ class BudEHandler(SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
         self.send_header('Pragma', 'no-cache')
         self.send_header('Expires', '0')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('X-Frame-Options', 'ALLOWALL')
+        self.send_header('Content-Security-Policy', "frame-ancestors *")
         super().end_headers()
 
     def _send_json(self, data, status=200):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
         self.end_headers()
         self.wfile.write(json.dumps(data).encode('utf-8'))
 
     def do_OPTIONS(self):
         self.send_response(200)
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
         self.end_headers()
 
     def do_GET(self):
@@ -986,6 +1245,233 @@ class BudEHandler(SimpleHTTPRequestHandler):
             bp = load_blueprint_session()
             self._send_json({'status': 'ok', 'markup': bp.get('markup')})
 
+        elif path == '/api/notepad/latest.png':
+            try:
+                sync_icue_notepad_if_newer(SCRATCH_DIR, force=False)
+            except Exception:
+                pass
+            notepad_file = os.path.join(SCRATCH_DIR, 'notepad_latest.png')
+            if os.path.exists(notepad_file):
+                with open(notepad_file, 'rb') as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self._send_json({'status': 'error', 'error': 'No notepad image synced yet'}, status=404)
+
+        elif path in ('/api/notepad/sync_icue', '/api/webhook/notepad'):
+            try:
+                meta = sync_icue_notepad_if_newer(SCRATCH_DIR, force=True)
+                update_hud_state_file()
+                if meta:
+                    print(f"[ICUE-NOTEPAD] Pulled latest iCUE doodle ({meta.get('size_bytes', 0)} bytes)", flush=True)
+                    self._send_json({'status': 'ok', 'notepad': meta})
+                else:
+                    self._send_json({'status': 'error', 'error': 'No Corsair iCUE Doodle Pad drawing found'}, status=404)
+            except Exception as e:
+                self._send_json({'status': 'error', 'error': str(e)}, status=500)
+
+        # --- Stream Deck Silent Background GET Webhooks ---
+        elif path == '/api/webhook/bambu':
+            print("[WEBHOOK] Stream Deck triggered BAMBU 3MF/STL export", flush=True)
+            bp = load_blueprint_session()
+            params = bp.get('parameters') or {}
+            if params:
+                def _val(keys, default):
+                    for k in keys:
+                        if k in params:
+                            v = params[k]
+                            return float(v.get('override', v.get('value', default)) if isinstance(v, dict) else v)
+                    return default
+                L = _val(['case_length', 'length', 'diameter'], 96.0)
+                W = _val(['case_width', 'width', 'diameter'], 52.0)
+                T = _val(['case_thickness', 'thickness', 'height', 'depth'], 10.0)
+                R = min(_val(['corner_radius', 'fillet', 'radius'], 4.0), min(L, W) * 0.45)
+                outer_poly = [
+                    [-L/2.0 + R, -W/2.0], [L/2.0 - R, -W/2.0],
+                    [L/2.0, -W/2.0 + R], [L/2.0, W/2.0 - R],
+                    [L/2.0 - R, W/2.0], [-L/2.0 + R, W/2.0],
+                    [-L/2.0, W/2.0 - R], [-L/2.0, -W/2.0 + R]
+                ]
+                from services.backend.stl_generator import create_extruded_binary_stl
+                captures_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures')
+                os.makedirs(captures_dir, exist_ok=True)
+                stl_path = os.path.join(captures_dir, f'bude_part_{int(time.time())}.stl')
+                ok = create_extruded_binary_stl(outer_poly, [], T, stl_path)
+                bambu_exe = r'C:\Program Files\Bambu Studio\bambu-studio.exe'
+                if ok and os.path.exists(bambu_exe):
+                    subprocess.Popen([bambu_exe, stl_path])
+                elif ok:
+                    try: os.startfile(stl_path)
+                    except Exception: pass
+                self._send_json({'status': 'ok' if ok else 'error', 'file': stl_path, 'source': 'blueprint'})
+            else:
+                temp_dir = os.environ.get('TEMP', 'C:\\Temp')
+                out_file = os.path.join(temp_dir, f'bude_part_{int(time.time())}.3mf')
+                res = fusion_client.export_3mf(out_file)
+                self._send_json({'status': 'ok', 'file': out_file, 'fusion_result': res, 'source': 'fusion'})
+
+        elif path == '/api/webhook/xtool':
+            print("[WEBHOOK] Stream Deck triggered XTOOL P2S SVG export", flush=True)
+            bp = load_blueprint_session()
+            params = bp.get('parameters') or {}
+            def _val(keys, default):
+                for k in keys:
+                    if k in params:
+                        v = params[k]
+                        return float(v.get('override', v.get('value', default)) if isinstance(v, dict) else v)
+                return default
+            L = _val(['case_length', 'length', 'diameter'], 96.0)
+            W = _val(['case_width', 'width', 'diameter'], 52.0)
+            R = min(_val(['corner_radius', 'fillet', 'radius'], 4.0), min(L, W) * 0.45)
+            outer_poly = [
+                [-L/2.0 + R, -W/2.0], [L/2.0 - R, -W/2.0],
+                [L/2.0, -W/2.0 + R], [L/2.0, W/2.0 - R],
+                [L/2.0 - R, W/2.0], [-L/2.0 + R, W/2.0],
+                [-L/2.0, W/2.0 - R], [-L/2.0, -W/2.0 + R]
+            ]
+            from services.backend.stl_generator import generate_laser_svg
+            captures_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures')
+            os.makedirs(captures_dir, exist_ok=True)
+            svg_path = os.path.join(captures_dir, f'bude_laser_{int(time.time())}.svg')
+            ok = generate_laser_svg(outer_poly, [], svg_path)
+            if ok:
+                try: os.startfile(svg_path)
+                except Exception: pass
+            self._send_json({'status': 'ok' if ok else 'error', 'file': svg_path})
+
+        elif path == '/api/webhook/snap_3d':
+            print("[WEBHOOK] Stream Deck triggered SNAP 3D VIEW", flush=True)
+            res = fusion_client.capture_viewport()
+            self._send_json({'status': 'ok', 'result': res})
+
+        elif path == '/api/webhook/sync_cad':
+            print("[WEBHOOK] Stream Deck triggered SYNC CAD", flush=True)
+            res = fusion_client.get_parameters()
+            update_hud_state_file()
+            self._send_json({'status': 'ok', 'fusion': res})
+
+        elif path == '/api/webhook/dock':
+            print("[WEBHOOK] Stream Deck triggered SNAP DOCK", flush=True)
+            script_path = os.path.join(os.path.dirname(__file__), '..', '..', 'scripts', 'dock_dual_windows.ps1')
+            script_path = os.path.abspath(script_path)
+            subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script_path])
+            self._send_json({'status': 'ok', 'script': script_path})
+
+        elif path == '/api/webhook/edge_type':
+            print("[WEBHOOK] Triggered Xeneon Edge Keyboard Typing Mode", flush=True)
+            res = enable_edge_typing_mode()
+            self._send_json(res)
+
+        # --- Native Backend Camera Bridge Routes (Bypasses iCUE iframe getUserMedia block) ---
+        elif path == '/api/camera/devices':
+            if not ensure_cam_bridge():
+                self._send_json({'status': 'error', 'devices': [], 'error': 'Camera bridge unavailable'}, status=503)
+                return
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CAM_BRIDGE_PORT}/devices', timeout=3) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception as e:
+                self._send_json({'status': 'error', 'devices': [], 'error': str(e)}, status=500)
+
+        elif path == '/api/camera/frame':
+            if not ensure_cam_bridge():
+                self._send_json({'status': 'error', 'error': 'Camera bridge unavailable'}, status=503)
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            idx = qs.get('idx', ['0'])[0]
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CAM_BRIDGE_PORT}/frame?idx={idx}', timeout=4) as resp:
+                    jpg = resp.read()
+                    cam_w = resp.headers.get('X-Cam-Width', '')
+                    cam_h = resp.headers.get('X-Cam-Height', '')
+                    cam_name = resp.headers.get('X-Cam-Name', 'Camera')
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/jpeg')
+                self.send_header('Content-Length', str(len(jpg)))
+                if cam_w: self.send_header('X-Cam-Width', cam_w)
+                if cam_h: self.send_header('X-Cam-Height', cam_h)
+                if cam_name: self.send_header('X-Cam-Name', cam_name)
+                self.end_headers()
+                self.wfile.write(jpg)
+            except Exception as e:
+                self._send_json({'status': 'error', 'error': str(e)}, status=503)
+
+        elif path == '/api/camera/stop':
+            try:
+                urllib.request.urlopen(f'http://127.0.0.1:{CAM_BRIDGE_PORT}/stop', timeout=1).read()
+            except Exception:
+                pass
+            self._send_json({'status': 'ok'})
+
+        # --- Native Backend Caliper Receiver Routes (Bypasses iCUE WS_EX_NOACTIVATE) ---
+        elif path == '/api/caliper/status':
+            if not ensure_caliper_bridge():
+                self._send_json({'status': 'error', 'armed': False, 'error': 'Caliper bridge unavailable'}, status=503)
+                return
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CALIPER_BRIDGE_PORT}/status', timeout=2) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception as e:
+                self._send_json({'status': 'error', 'armed': False, 'error': str(e)}, status=503)
+
+        elif path == '/api/caliper/arm':
+            if not ensure_caliper_bridge():
+                self._send_json({'status': 'error', 'armed': False, 'error': 'Caliper bridge unavailable'}, status=503)
+                return
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CALIPER_BRIDGE_PORT}/arm', timeout=2) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception as e:
+                self._send_json({'status': 'error', 'armed': False, 'error': str(e)}, status=503)
+
+        elif path == '/api/caliper/disarm':
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CALIPER_BRIDGE_PORT}/disarm', timeout=1.5) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception:
+                self._send_json({'status': 'ok', 'armed': False})
+
+        elif path == '/api/caliper/poll':
+            if not ensure_caliper_bridge():
+                self._send_json({'status': 'error', 'armed': False, 'readings': []}, status=503)
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            since = qs.get('since', ['0'])[0]
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CALIPER_BRIDGE_PORT}/poll?since={since}', timeout=2) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception as e:
+                self._send_json({'status': 'error', 'armed': False, 'readings': [], 'error': str(e)}, status=503)
+
         else:
             # Fall back to serving static frontend files
             super().do_GET()
@@ -1036,14 +1522,26 @@ class BudEHandler(SimpleHTTPRequestHandler):
                 current_mode = new_mode
             self._send_json({'status': 'ok', 'mode': current_mode})
 
+        elif path in ('/api/clipboard', '/api/clipboard/copy'):
+            text = req_data.get('text', '')
+            if text:
+                ok = set_native_clipboard(text)
+                self._send_json({'status': 'ok' if ok else 'error', 'copied_len': len(text)})
+            else:
+                self._send_json({'status': 'error', 'error': 'No text provided'})
+
+        elif path == '/api/edge/focus-typing':
+            res = enable_edge_typing_mode()
+            self._send_json(res)
+
         elif path == '/api/clipboard/paste':
             text = req_data.get('text', '')
             auto_paste = req_data.get('simulate_paste', True)
             if text:
-                set_native_clipboard(text)
-                if auto_paste:
+                ok = set_native_clipboard(text)
+                if ok and auto_paste:
                     threading.Thread(target=simulate_paste, daemon=True).start()
-                self._send_json({'status': 'ok', 'pasted': text})
+                self._send_json({'status': 'ok' if ok else 'error', 'pasted': text})
             else:
                 self._send_json({'status': 'error', 'error': 'No text provided'})
 
@@ -1399,6 +1897,40 @@ output = 'Camera reoriented to {preset}'
             save_blueprint_session(empty_bp)
             self._send_json({'status': 'ok', 'blueprint': empty_bp})
 
+        elif path == '/api/notepad/sync':
+            try:
+                img_b64 = req_data.get('image')
+                txt = req_data.get('text')
+                src = req_data.get('source', 'icue_doodle_pad')
+                meta = save_direct_notepad_sync(SCRATCH_DIR, image_b64=img_b64, text=txt, source=src)
+                update_hud_state_file()
+                print(f"[NOTEPAD] Synced from {src} ({meta.get('size_bytes', 0)} bytes) -> scratch/notepad_latest.png", flush=True)
+                self._send_json({'status': 'ok', 'notepad': meta})
+            except Exception as e:
+                self._send_json({'status': 'error', 'error': str(e)}, status=400)
+
+        elif path == '/api/notepad/sync_icue':
+            try:
+                meta = sync_icue_notepad_if_newer(SCRATCH_DIR, force=True)
+                update_hud_state_file()
+                if meta:
+                    self._send_json({'status': 'ok', 'notepad': meta})
+                else:
+                    self._send_json({'status': 'error', 'error': 'No Corsair iCUE Doodle Pad drawing found'}, status=404)
+            except Exception as e:
+                self._send_json({'status': 'error', 'error': str(e)}, status=500)
+
+        elif path == '/api/notepad/clear':
+            try:
+                for fn in ('notepad_latest.png', 'notepad_latest.txt', 'notepad_meta.json'):
+                    fp = os.path.join(SCRATCH_DIR, fn)
+                    if os.path.exists(fp):
+                        os.remove(fp)
+                update_hud_state_file()
+                self._send_json({'status': 'ok', 'cleared': True})
+            except Exception as e:
+                self._send_json({'status': 'error', 'error': str(e)}, status=500)
+
         elif path == '/api/vision/multiview':
             multiview_dir = os.path.join(PROJECT_ROOT, 'scratch', 'captures', 'multiview')
             os.makedirs(multiview_dir, exist_ok=True)
@@ -1406,8 +1938,13 @@ output = 'Camera reoriented to {preset}'
             session_file = os.path.join(multiview_dir, 'session.json')
             import base64
             saved_views = {}
-            for face, view_info in views.items():
+            for face in ('top', 'front', 'back', 'left', 'right', 'bottom'):
+                view_info = views.get(face)
+                face_file = os.path.join(multiview_dir, f"{face}_latest.png")
                 if not view_info:
+                    if os.path.exists(face_file) and req_data.get('sync_deletes', False):
+                        try: os.remove(face_file)
+                        except Exception: pass
                     continue
                 img_b64 = view_info.get('image', '')
                 if ',' in img_b64:
@@ -1415,7 +1952,6 @@ output = 'Camera reoriented to {preset}'
                 if img_b64:
                     try:
                         img_bytes = base64.b64decode(img_b64)
-                        face_file = os.path.join(multiview_dir, f"{face}_latest.png")
                         with open(face_file, 'wb') as f:
                             f.write(img_bytes)
                         # Also if face is top, save as desk_vision_latest.png for backward compat
@@ -1425,9 +1961,6 @@ output = 'Camera reoriented to {preset}'
                                 f.write(img_bytes)
                         saved_views[face] = {
                             'file': face_file,
-                            'scale_ppi': view_info.get('scale_ppi', 100),
-                            'width_in': view_info.get('width_in', 0),
-                            'height_in': view_info.get('height_in', 0),
                             'timestamp': view_info.get('timestamp', int(time.time()))
                         }
                     except Exception as e:
@@ -1442,6 +1975,7 @@ output = 'Camera reoriented to {preset}'
                     json.dump(session_meta, f, indent=2)
             except Exception as e:
                 pass
+            update_hud_state_file()
             print(f"[VISION] Multi-view session updated: {list(saved_views.keys())}", flush=True)
             self._send_json({'status': 'ok', 'saved_views': list(saved_views.keys()), 'session': session_meta})
 
@@ -1468,6 +2002,33 @@ output = 'Camera reoriented to {preset}'
             res = agent_instance.process_command(cmd_text, image_b64)
             self._send_json(res)
 
+        elif path == '/api/caliper/arm':
+            if not ensure_caliper_bridge():
+                self._send_json({'status': 'error', 'armed': False, 'error': 'Caliper bridge unavailable'}, status=503)
+                return
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CALIPER_BRIDGE_PORT}/arm', timeout=2) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception as e:
+                self._send_json({'status': 'error', 'armed': False, 'error': str(e)}, status=503)
+
+        elif path == '/api/caliper/disarm':
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{CALIPER_BRIDGE_PORT}/disarm', timeout=1.5) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception:
+                self._send_json({'status': 'ok', 'armed': False})
+
         else:
             self._send_json({'status': 'error', 'error': f'Endpoint not found: {path}'}, status=404)
 
@@ -1483,12 +2044,37 @@ def run_server():
     t_win = threading.Thread(target=active_window_tracker_loop, daemon=True)
     t_win.start()
 
+    # Start Corsair iCUE Doodle Pad watcher thread
+    t_icue_pad = threading.Thread(target=icue_notepad_watcher_loop, daemon=True)
+    t_icue_pad.start()
+
     server = ThreadingHTTPServer(('0.0.0.0', 8080), BudEHandler)
     local_ip = get_primary_local_ip()
+
+    # Start HTTPS Server on port 8443 if SSL certificates exist (for iCUE secure widget embed)
+    certs_dir = os.path.join(CURRENT_DIR, 'certs')
+    crt_path = os.path.join(certs_dir, 'server.crt')
+    key_path = os.path.join(certs_dir, 'server.key')
+    https_active = False
+    if os.path.exists(crt_path) and os.path.exists(key_path):
+        try:
+            https_server = ThreadingHTTPServer(('0.0.0.0', 8443), BudEHandler)
+            ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_ctx.load_cert_chain(crt_path, key_path)
+            https_server.socket = ssl_ctx.wrap_socket(https_server.socket, server_side=True)
+            t_https = threading.Thread(target=https_server.serve_forever, daemon=True)
+            t_https.start()
+            https_active = True
+        except Exception as e:
+            print(f"[HTTPS] Failed to initialize HTTPS on 8443: {e}", flush=True)
+
     print("==================================================================")
     print("  BUD-E CYBERNETIC WORKSHOP ASSISTANT - BACKEND SERVER [v1.5.0]")
-    print(f"  Local Deck URL:   http://127.0.0.1:8080")
-    print(f"  LAN Network URL:  http://{local_ip}:8080")
+    print(f"  HTTP Local Deck:  http://127.0.0.1:8080")
+    print(f"  HTTP LAN Network: http://{local_ip}:8080")
+    if https_active:
+        print(f"  HTTPS iCUE Deck:  https://127.0.0.1:8443")
+        print(f"  HTTPS iCUE Host:  https://localhost:8443")
     print(f"  Fusion Bridge:    {fusion_client.host}:{fusion_client.port}")
     print("  Clipboard:        Active Native Hook (ctypes)")
     print("==================================================================")

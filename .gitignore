@@ -5,8 +5,9 @@ __pycache__/
 *.log
 .pytest_cache/
 
-# User Private Settings
+# User Private Settings & Localhost SSL Certs
 services/backend/config.json
+services/backend/certs/
 
 # Scratch and Temp
 scratch/

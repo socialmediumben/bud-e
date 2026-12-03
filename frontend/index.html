@@ -8,14 +8,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;800;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=1.5.1">
+    <link rel="stylesheet" href="style.css?v=2.3.0">
 </head>
 <body class="cyber-body">
     <!-- Ambient Sci-Fi Scanlines & Grid Overlay -->
     <div class="scanlines"></div>
     <div class="grid-overlay"></div>
 
-    <!-- MAIN CONSOLE CONTAINER (Designed for 32:9 Ultra-Wide & Desktop) -->
+    <!-- MAIN CONSOLE CONTAINER (Portrait-First Corsair Xeneon Edge HUD) -->
     <div class="deck-container">
 
         <!-- TOP TELEMETRY HUD HEADER -->
@@ -26,8 +26,8 @@
                         <span class="mascot-icon">🤖</span>
                     </div>
                     <div class="mascot-text">
-                        <span class="system-id">BUD-E // v1.5.0</span>
-                        <span class="sub-id">MODULAR WORKSPACE DECK</span>
+                        <span class="system-id">BUD-E // v2.3</span>
+                        <span class="sub-id">WORKSHOP HUD</span>
                     </div>
                 </div>
             </div>
@@ -36,13 +36,12 @@
                 <div class="workspace-breadcrumb">
                     <span class="bc-module" id="bc-module-label">BUILD</span>
                     <span class="bc-divider">//</span>
-                    <span class="bc-widget" id="bc-widget-label">CAD</span>
+                    <span class="bc-widget" id="bc-widget-label">BLUEPRINT</span>
                 </div>
             </div>
 
             <div class="header-right">
-                <button class="cyber-mini-btn btn-snap-dock" id="snap-dock-btn" onclick="dockDualDeck()" title="Snap HUD (2/3) & Antigravity (1/3) onto Display 1 and pin to all desktops">🖥️ SNAP DOCK</button>
-                <button class="cyber-mini-btn" id="orient-toggle-btn" onclick="toggleOrientation()">📱 PORTRAIT DOCK</button>
+                <button class="cyber-mini-btn" id="orient-toggle-btn" onclick="toggleOrientation()" title="Toggle Portrait / Wide Layout">📱 PORTRAIT</button>
                 <div class="clock-display" id="hud-clock">00:00:00</div>
                 <div class="connection-status-dot connected"></div>
             </div>
@@ -59,6 +58,7 @@
                         <span class="stage-title">FUSION 360 PARAMETERS</span>
                     </div>
                     <div class="stage-header-actions">
+                        <button class="cyber-mini-btn btn-caliper-toggle" id="btn-cad-caliper-mode" onclick="toggleCaliperMode('cad')" title="Sequential Caliper Auto-Advance Mode">📏 CALIPER MODE</button>
                         <button class="cyber-mini-btn" onclick="openNewParamModal()">+ NEW PARAM</button>
                         <button class="cyber-mini-btn" onclick="fetchParameters()">REFRESH</button>
                     </div>
@@ -71,6 +71,9 @@
                     </div>
                     <div class="sync-status" id="cad-sync-badge">FUSION 360 LIVE SYNC</div>
                 </div>
+
+                <!-- Sequential Caliper Mode Panel (CAD) -->
+                <div class="caliper-mode-panel" id="cad-caliper-panel" style="display:none;"></div>
 
                 <!-- Full-Width Scrollable Parametric Sliders Container -->
                 <div class="parameters-deck" id="parameters-container">
@@ -119,12 +122,22 @@
                         <div class="calc-main-num" id="calc-main-disp">0</div>
                     </div>
 
-                    <!-- Unit Conversion Ribbon -->
+                    <!-- Length Conversion Ribbon -->
                     <div class="unit-conv-ribbon">
                         <button class="conv-btn" onclick="calcConvert('in', 'mm')">in → mm</button>
                         <button class="conv-btn" onclick="calcConvert('mm', 'in')">mm → in</button>
                         <button class="conv-btn" onclick="calcConvert('in', 'cm')">in → cm</button>
                         <button class="conv-btn" onclick="calcConvert('cm', 'in')">cm → in</button>
+                    </div>
+
+                    <!-- Weight Conversion Ribbon -->
+                    <div class="unit-conv-ribbon weight-conv-ribbon">
+                        <button class="conv-btn weight-btn" onclick="calcConvert('g', 'oz')">g → oz</button>
+                        <button class="conv-btn weight-btn" onclick="calcConvert('oz', 'g')">oz → g</button>
+                        <button class="conv-btn weight-btn" onclick="calcConvert('g', 'lb')">g → lb</button>
+                        <button class="conv-btn weight-btn" onclick="calcConvert('lb', 'g')">lb → g</button>
+                        <button class="conv-btn weight-btn" onclick="calcConvert('kg', 'lb')">kg → lb</button>
+                        <button class="conv-btn weight-btn" onclick="calcConvert('lb', 'kg')">lb → kg</button>
                     </div>
 
                     <!-- Quick Fractions to Millimeters -->
@@ -175,196 +188,49 @@
                 </div>
             </section>
 
-            <!-- APP 3: NOTEPAD (STYLUS DRAW + TEXT NOTES) -->
-            <section class="stage-view" id="stage-notepad">
-                <div class="stage-header">
-                    <div class="stage-title-wrap">
-                        <span class="stage-icon">📝</span>
-                        <span class="stage-title">DIGITAL NOTEPAD & SKETCH</span>
-                    </div>
-                    <div class="mode-tabs">
-                        <button class="cyber-mini-btn active" id="btn-note-draw" onclick="switchNotepadMode('draw')">✏️ DRAW</button>
-                        <button class="cyber-mini-btn" id="btn-note-text" onclick="switchNotepadMode('text')">📄 TEXT</button>
-                    </div>
-                    <div class="canvas-tools">
-                        <button class="cyber-mini-btn" onclick="clearNotepad()">CLEAR</button>
-                        <button class="cyber-mini-btn" id="notepad-copy-btn" onclick="copyNotepadContent()">COPY</button>
-                    </div>
-                </div>
-
-                <!-- Mode 1: Stylus / Touch / Mouse Canvas -->
-                <div class="notepad-wrapper" id="notepad-canvas-wrapper">
-                    <canvas id="stylus-canvas" width="600" height="500"></canvas>
-                </div>
-
-                <!-- Mode 2: Multiline Text Notes Area -->
-                <div class="notepad-text-wrapper" id="notepad-text-wrapper" style="display:none;">
-                    <textarea id="notepad-textarea" class="cyber-textarea" placeholder="Jot down measurements, project specs, or to-dos..."></textarea>
-                </div>
-            </section>
-
-            <!-- APP 4: MEDIA & AUDIO REMOTE -->
-            <section class="stage-view" id="stage-media">
-                <div class="stage-header">
-                    <div class="stage-title-wrap">
-                        <span class="stage-icon">🎵</span>
-                        <span class="stage-title">WINDOWS MEDIA CONTROLLER</span>
-                    </div>
-                </div>
-
-                <div class="media-stage-container">
-                    <!-- Spotify Now Playing Card -->
-                    <div class="spotify-card">
-                        <div class="spotify-header">
-                            <div class="spotify-badge-wrap">
-                                <span class="pulsing-dot">●</span>
-                                <span class="spotify-app-name">SPOTIFY DESKTOP</span>
-                            </div>
-                            <span class="live-pill" id="spotify-status-pill">CONNECTING</span>
-                        </div>
-                        <div class="spotify-track-meta">
-                            <div class="spotify-track-title" id="spotify-track-title">Loading track...</div>
-                            <div class="spotify-track-artist" id="spotify-track-artist">Spotify Media Controller</div>
-                        </div>
-                    </div>
-
-                    <div class="media-btn-row">
-                        <button class="media-btn" onclick="sendMediaControl('prev')" title="Previous Track">
-                            <span class="m-icon">⏮</span>
-                            <span class="m-lbl">PREVIOUS</span>
-                        </button>
-                        <button class="media-btn btn-play-pause" onclick="sendMediaControl('play_pause')" title="Play / Pause">
-                            <span class="m-icon">⏯</span>
-                            <span class="m-lbl">PLAY / PAUSE</span>
-                        </button>
-                        <button class="media-btn" onclick="sendMediaControl('next')" title="Next Track">
-                            <span class="m-icon">⏭</span>
-                            <span class="m-lbl">NEXT TRACK</span>
-                        </button>
-                    </div>
-
-                    <div class="media-btn-row vol-row">
-                        <button class="media-btn vol-btn" onclick="sendMediaControl('vol_down')" title="Volume Down">
-                            <span class="m-icon">🔉</span>
-                            <span class="m-lbl">VOLUME -</span>
-                        </button>
-                        <button class="media-btn vol-btn" onclick="sendMediaControl('mute')" title="Mute Audio">
-                            <span class="m-icon">🔇</span>
-                            <span class="m-lbl">MUTE</span>
-                        </button>
-                        <button class="media-btn vol-btn" onclick="sendMediaControl('vol_up')" title="Volume Up">
-                            <span class="m-icon">🔊</span>
-                            <span class="m-lbl">VOLUME +</span>
-                        </button>
-                    </div>
-
-                    <!-- Quick Desk Scratchpad -->
-                    <div class="quick-notes-card" style="margin-top:16px;">
-                        <div class="quick-notes-header">
-                            <span class="qn-title">DESK SCRATCHPAD</span>
-                            <div class="qn-actions">
-                                <button class="cyber-mini-btn" onclick="pasteLastClipboardToNotes()">PASTE CLIP</button>
-                                <button class="cyber-mini-btn" onclick="copyQuickNotes()">COPY</button>
-                                <button class="cyber-mini-btn" onclick="clearQuickNotes()">CLEAR</button>
-                            </div>
-                        </div>
-                        <textarea id="quick-scratchpad-input" class="cyber-textarea" placeholder="Type quick dimensions or specs..."></textarea>
-                    </div>
-                </div>
-            </section>
-
-            <!-- APP 5: WINDOWS CLIPBOARD HISTORY -->
-            <section class="stage-view" id="stage-clipboard">
-                <div class="stage-header">
-                    <div class="stage-title-wrap">
-                        <span class="stage-icon">📋</span>
-                        <span class="stage-title">WINDOWS CLIPBOARD</span>
-                    </div>
-                    <span class="live-pill">LIVE SYNC</span>
-                </div>
-                <div class="clipboard-list" id="clipboard-items-container">
-                    <div class="empty-state">Monitoring Windows Clipboard...</div>
-                </div>
-            </section>
-
-            <!-- APP 6: FUSION 360 3D VIEWPORT -->
-            <section class="stage-view" id="stage-viewport">
-                <div class="stage-header">
-                    <div class="stage-title-wrap">
-                        <span class="stage-icon">📸</span>
-                        <span class="stage-title">3D VIEWPORT SNAPSHOT</span>
-                    </div>
-                    <div class="stage-header-actions">
-                        <button class="cyber-mini-btn" onclick="captureViewport()">📸 SNAPSHOT</button>
-                    </div>
-                </div>
-
-                <div class="viewport-preview-wrap">
-                    <img id="stage-viewport-img" src="" alt="Fusion 360 Viewport Snapshot" onclick="openLightbox(this.src)" style="display:none;">
-                    <div id="viewport-empty-notice" class="empty-state">Click Snapshot to capture the active Fusion 360 view.</div>
-                </div>
-
-                <!-- Camera Orientation Presets -->
-                <div class="camera-presets-bar">
-                    <span class="bar-lbl">ORIENT:</span>
-                    <button class="cyber-mini-btn" onclick="setCameraOrientation('IsoTopRight')">📐 ISOMETRIC</button>
-                    <button class="cyber-mini-btn" onclick="setCameraOrientation('Top')">🔝 TOP</button>
-                    <button class="cyber-mini-btn" onclick="setCameraOrientation('Front')">🚪 FRONT</button>
-                    <button class="cyber-mini-btn" onclick="setCameraOrientation('Fit')">🔍 FIT VIEW</button>
-                </div>
-            </section>
-
-            <!-- APP 6: OVERHEAD DESK CAM // VISION-TO-CAD -->
+            <!-- APP 6: OVERHEAD DESK CAM // DIRECT CAPTURE & ANNOTATE -->
             <section class="stage-view" id="stage-camera">
                 <div class="stage-header">
                     <div class="stage-title-wrap">
                         <span class="stage-icon">📹</span>
-                        <span class="stage-title">OVERHEAD DESK CAM // VISION-TO-CAD</span>
+                        <span class="stage-title">OVERHEAD DESK CAM</span>
                     </div>
                     <div class="stage-header-actions">
-                        <!-- Digital Zoom & Pan Controls -->
-                        <div class="cam-zoom-toolbar">
-                            <span class="zoom-lbl">ZOOM:</span>
-                            <button class="cyber-mini-btn" onclick="adjustDeskCamZoom(-0.25)" title="Zoom Out">🔍−</button>
-                            <span class="zoom-readout" id="cam-zoom-display">1.0x</span>
-                            <button class="cyber-mini-btn" onclick="adjustDeskCamZoom(0.25)" title="Zoom In">🔍+</button>
-                            <button class="cyber-mini-btn" onclick="resetDeskCamZoom()" title="Reset Zoom">1.0x</button>
-                            <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(-0.05, 0)" title="Pan Left">◀</button>
-                            <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(0, -0.05)" title="Pan Up">▲</button>
-                            <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(0, 0.05)" title="Pan Down">▼</button>
-                            <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(0.05, 0)" title="Pan Right">▶</button>
+                        <button class="cyber-mini-btn" id="btn-cam-rotate" onclick="rotateCameraFeed()" title="Rotate live camera feed 90° clockwise">🔄 0°</button>
+                        <button class="cyber-mini-btn" id="btn-mirror-cam" onclick="toggleCameraMirror()" title="Mirror Camera Feed Horizontally">🪞 MIRROR</button>
+                        <button class="cyber-mini-btn" id="btn-switch-cam" onclick="cycleNextCamera()" title="Cycle to next video camera">🔄 SWITCH CAM</button>
+                        <button class="cyber-action-btn btn-retake" id="btn-cam-return-live" onclick="returnToLiveCam()" style="display:none;">📹 LIVE FEED</button>
+                        <div class="cam-device-row">
+                            <select id="desk-cam-device-select" class="cyber-select-mini" onchange="switchDeskCamera(this.value)" title="Select Video Device"></select>
                         </div>
-
-                        <!-- Reference Target (White Paper / Mat Grid) -->
-                        <select id="cam-grid-size-select" class="cyber-select-mini" onchange="setCalibrationTarget(this.value)" title="Reference Calibration Target">
-                            <option value="letter" selected>📄 LETTER: 8.5" × 11" (WHITE PAPER)</option>
-                            <option value="legal">📄 LEGAL: 8.5" × 14" (WHITE PAPER)</option>
-                            <option value="tabloid">📄 TABLOID: 11" × 17" (WHITE PAPER)</option>
-                            <option value="a4">📄 A4: 210 × 297 mm (WHITE PAPER)</option>
-                            <option value="10">📐 MAT GRID: 10" × 10"</option>
-                            <option value="12">📐 MAT GRID: 12" × 12"</option>
-                            <option value="8">📐 MAT GRID: 8" × 8"</option>
-                            <option value="6">📐 MAT GRID: 6" × 6"</option>
-                        </select>
-
-                        <button class="cyber-mini-btn btn-auto-paper" id="btn-auto-detect-paper" onclick="autoDetectPaperSheet()" title="Automatically find the 4 corners of the white paper on your desk">✨ AUTO-FIND PAPER</button>
-                        <button class="cyber-mini-btn" id="btn-cam-rotate" onclick="rotateCameraFeed()" title="Rotate live camera feed 90° clockwise (0°, 90°, 180°, 270°)">🔄 CAM 0°</button>
-                        <button class="cyber-mini-btn" id="btn-flip-paper" onclick="togglePaperOrientation()" title="Toggle Paper Aspect Ratio (Portrait / Landscape)">📄 ORIENT</button>
-                        <button class="cyber-mini-btn" id="btn-mirror-cam" onclick="toggleCameraMirror()" title="Mirror Camera Feed Horizontally (Flip Left-to-Right)">🪞 MIRROR</button>
-
-                        <button class="cyber-mini-btn" id="btn-switch-cam" onclick="cycleNextCamera()" title="Cycle to next detected video camera">🔄 SWITCH CAMERA</button>
-                        <select id="desk-cam-device-select" class="cyber-select-mini" onchange="switchDeskCamera(this.value)" title="Select Video Device"></select>
-                        <button class="cyber-mini-btn" id="btn-cam-calib-toggle" onclick="toggleCameraCalibration()">📐 CALIBRATE PINS</button>
-                        <button class="cyber-mini-btn" id="btn-restart-cam" onclick="initDeskCam()" title="Restart video stream if camera stalled">🔄 RESTART CAMERA</button>
-                        <button class="cyber-action-btn btn-retake" id="btn-cam-return-live" onclick="returnToLiveCam()" style="display:none; font-size:11px; padding:3px 10px;">📹 LIVE FEED / NEXT PHOTO</button>
                     </div>
                 </div>
 
-                <!-- Orthographic Multi-View Filmstrip (Optional 6-Sided Cube System) -->
+                <!-- PTZ Controls Bar (Zoom & Pan) -->
+                <div class="cam-ptz-bar" id="cam-ptz-bar">
+                    <div class="cam-zoom-toolbar">
+                        <span class="zoom-lbl">PTZ:</span>
+                        <button class="cyber-mini-btn" onclick="adjustDeskCamZoom(-0.25)" title="Zoom Out">🔍−</button>
+                        <span class="zoom-readout" id="cam-zoom-display">1.0x</span>
+                        <button class="cyber-mini-btn" onclick="adjustDeskCamZoom(0.25)" title="Zoom In">🔍+</button>
+                        <button class="cyber-mini-btn" onclick="resetDeskCamZoom()" title="Reset Zoom & Pan">RESET</button>
+                    </div>
+                    <div class="cam-pan-toolbar">
+                        <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(-0.05, 0)" title="Pan Left">◀</button>
+                        <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(0, -0.05)" title="Pan Up">▲</button>
+                        <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(0, 0.05)" title="Pan Down">▼</button>
+                        <button class="cyber-mini-btn cam-pan-btn" onclick="panDeskCam(0.05, 0)" title="Pan Right">▶</button>
+                    </div>
+                </div>
+
+                <!-- Multi-View Slot Selector (Assign Photos to Views) -->
                 <div class="cam-multiview-bar" id="cam-multiview-bar">
-                    <div class="multiview-label-group">
-                        <span class="multiview-title">ORTHOGRAPHIC VIEWS:</span>
-                        <span class="multiview-subtitle">(OPTIONAL 6-SIDED CUBE)</span>
+                    <div class="multiview-header-row">
+                        <div class="multiview-label-group">
+                            <span class="multiview-title">ASSIGN PHOTO VIEWS</span>
+                            <span class="badge-count" id="mview-count-badge">(0/6 SAVED)</span>
+                        </div>
+                        <button class="cyber-mini-btn" onclick="clearActiveFaceCapture()" title="Clear active view photo">🗑️ CLEAR VIEW</button>
                     </div>
                     <div class="multiview-tabs">
                         <button class="mview-tab-btn active" id="tab-mview-top" onclick="switchMultiViewFace('top')">
@@ -398,14 +264,10 @@
                             <span class="mview-badge" id="mview-badge-bottom">EMPTY</span>
                         </button>
                     </div>
-                    <div class="multiview-actions">
-                        <button class="cyber-mini-btn" onclick="clearActiveFaceCapture()" title="Clear active face image">🗑️ CLEAR FACE</button>
-                        <button class="cyber-action-btn btn-bambu btn-blueprint-nav" onclick="openBlueprintStage()" title="Proceed to interactive dimension specification and 3D preview">
-                            <span>📋 OPEN BLUEPRINT</span>
-                            <span class="badge-count" id="mview-count-badge">(0 CAPTURED)</span>
-                        </button>
-                    </div>
                 </div>
+
+                <!-- Hidden File Input for Direct Photo Upload -->
+                <input type="file" id="desk-cam-upload-input" accept="image/*" style="display:none;" onchange="handleDeskCamPhotoUpload(event)">
 
                 <!-- Cam Viewport Container -->
                 <div class="desk-cam-viewport-wrap" id="desk-cam-viewport-wrap">
@@ -413,16 +275,14 @@
                     <div class="cam-feed-container" id="cam-feed-container">
                         <video id="desk-cam-video" autoplay playsinline muted style="display:none;"></video>
                         <canvas id="desk-cam-display-canvas" class="desk-cam-live-canvas"></canvas>
-                        <canvas id="cam-calibration-canvas" class="cam-interactive-overlay"></canvas>
-                        <div class="cam-black-warning" id="cam-black-warning" style="display:none;">⚠️ BLACK FRAME DETECTED // (1) Check physical lens shutter or (2) Tap 'SWITCH CAMERA'</div>
+                        <div class="cam-black-warning" id="cam-black-warning" style="display:none;">⚠️ BLACK FRAME DETECTED // Check lens shutter or tap 'SWITCH CAM'</div>
                         <div class="cam-status-pill" id="cam-stream-status">CONNECTING TO CAMERA...</div>
                     </div>
 
-                    <!-- Captured / Rectified / Markup Mode View -->
+                    <!-- Captured / Uploaded / Annotate Mode View -->
                     <div class="cam-markup-container" id="cam-markup-container" style="display:none;">
                         <div class="markup-canvas-holder" id="markup-canvas-holder">
                             <canvas id="cam-rectified-canvas"></canvas>
-                            <canvas id="cam-sketch-canvas" class="cam-interactive-overlay"></canvas>
                             <canvas id="cam-markup-canvas" class="cam-interactive-overlay"></canvas>
                             <!-- Crop Box Selection Element -->
                             <div id="cam-crop-box" class="cam-crop-box" style="display:none;">
@@ -430,7 +290,7 @@
                                 <div class="crop-handle handle-tr"></div>
                                 <div class="crop-handle handle-br"></div>
                                 <div class="crop-handle handle-bl"></div>
-                                <div class="crop-dimension-tag" id="crop-dim-tag">0.0" × 0.0"</div>
+                                <div class="crop-dimension-tag" id="crop-dim-tag">CROP</div>
                             </div>
                         </div>
                     </div>
@@ -440,72 +300,51 @@
                 <div class="cam-controls-bar">
                     <!-- Live Mode Controls -->
                     <div class="cam-ctrl-group" id="cam-live-controls">
-                        <button class="cyber-action-btn btn-bambu" onclick="autoDetectAndSnap()" title="Automatically detect white paper edges and snap rectified 1:1 image">
-                            <span class="action-icon">✨</span>
-                            <span>AUTO-DETECT PAPER & SNAP (1:1)</span>
-                        </button>
-                        <button class="cyber-action-btn" onclick="snapAndRectifyDeskCam()" title="Snap using current calibration corner pins">
+                        <button class="cyber-action-btn btn-bambu" onclick="captureDeskCamRaw()" title="Capture raw photo into the active view slot (no calibration distortion)">
                             <span class="action-icon">📸</span>
-                            <span>SNAP (MANUAL PINS)</span>
+                            <span>CAPTURE PHOTO</span>
                         </button>
-                        <button class="cyber-mini-btn" onclick="resetCalibrationPoints()" title="Reset perspective calibration corner pins to default box">🔄 RESET PINS</button>
-                        <button class="cyber-mini-btn" onclick="initDeskCam()" title="Re-initialize camera stream">🔄 RESTART CAMERA FEED</button>
+                        <button class="cyber-action-btn" onclick="triggerDeskCamUpload()" title="Upload an existing photo into the active view slot">
+                            <span class="action-icon">📂</span>
+                            <span>UPLOAD PHOTO</span>
+                        </button>
+                        <button class="cyber-mini-btn" onclick="initDeskCam()" title="Restart camera feed">🔄 RESTART</button>
                     </div>
 
-                    <!-- Markup / Review Controls -->
-                    <div class="cam-ctrl-group" id="cam-markup-controls" style="display:none; flex-direction:column; align-items:stretch; gap:8px;">
-                        <!-- Row 0: View Layer Toggles & Silhouette Contrast -->
-                        <div class="cam-ctrl-row cam-layer-row" style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
-                            <span class="layer-lbl">VIEW LAYER:</span>
-                            <button class="cyber-mini-btn active" id="btn-layer-both" onclick="setSketchLayerMode('both')" title="Show both photo and line-art overlay">👁️ PHOTO + SKETCH</button>
-                            <button class="cyber-mini-btn" id="btn-layer-photo" onclick="setSketchLayerMode('photo')" title="Show raw rectified photograph only">🖼️ PHOTO ONLY</button>
-                            <button class="cyber-mini-btn" id="btn-layer-sketch" onclick="setSketchLayerMode('sketch')" title="Show vector line-art drawing only">✏️ SKETCH ONLY</button>
-                            <button class="cyber-mini-btn" id="btn-layer-mask" onclick="toggleMaskPreview()" title="Preview high-contrast binary silhouette mask">⬛ SILHOUETTE MASK</button>
-
-                            <div class="cam-contrast-group" style="display:inline-flex; align-items:center; gap:6px; margin-left:auto;">
-                                <span class="layer-lbl" style="font-size:10px;">THRESHOLD:</span>
-                                <input type="range" id="sketch-threshold-slider" min="15" max="85" value="32" oninput="adjustSketchThreshold(this.value)" class="cyber-slider-mini" style="width:80px; accent-color:#00FF88;" title="Adjust object vs paper contrast sensitivity">
-                                <span id="sketch-threshold-val" style="font-family:monospace; font-size:11px; color:#00FF88;">32</span>
-                            </div>
-                        </div>
-
-                        <!-- Row 1: Editing & Annotation Tools -->
+                    <!-- Review & Annotate Controls -->
+                    <div class="cam-ctrl-group" id="cam-markup-controls" style="display:none; flex-direction:column; align-items:stretch; gap:10px;">
+                        <!-- Row 1: Annotation Tools -->
                         <div class="cam-ctrl-row">
                             <button class="cyber-mini-btn active" id="btn-tool-pen" onclick="setMarkupTool('pen')">✏️ DRAW</button>
-                            <button class="cyber-mini-btn" id="btn-tool-highlight" onclick="setMarkupTool('highlight')" title="Highlight or circle flawed/complex areas to correct">⭕ HIGHLIGHT</button>
-                            <button class="cyber-mini-btn" id="btn-tool-callout" onclick="setMarkupTool('callout')" title="Drop an annotation callout note on the sketch">🏷️ CALLOUT</button>
+                            <button class="cyber-mini-btn" id="btn-tool-highlight" onclick="setMarkupTool('highlight')" title="Circle or highlight important features">⭕ HIGHLIGHT</button>
+                            <button class="cyber-mini-btn" id="btn-tool-callout" onclick="setMarkupTool('callout')" title="Place a text callout note on the photo">🏷️ CALLOUT</button>
                             <button class="cyber-mini-btn" id="btn-tool-crop" onclick="toggleCropMode()">✂️ CROP</button>
                             <button class="cyber-mini-btn" onclick="applyCrop()">✅ APPLY CROP</button>
-                            
+
                             <div class="markup-color-picker">
                                 <button class="color-dot dot-cyan active" onclick="setMarkupColor('#00F0FF')" title="Cyan Pen"></button>
                                 <button class="color-dot dot-green" onclick="setMarkupColor('#00FF88')" title="Green Pen"></button>
                                 <button class="color-dot dot-yellow" onclick="setMarkupColor('#FFB300')" title="Yellow Pen"></button>
-                                <button class="color-dot dot-red" onclick="setMarkupColor('#FF2D55')" title="Red / Highlight Pen"></button>
+                                <button class="color-dot dot-red" onclick="setMarkupColor('#FF2D55')" title="Red Pen"></button>
                             </div>
-                            <button class="cyber-mini-btn" onclick="clearMarkup()">🧼 CLEAR MARKUP</button>
+                            <button class="cyber-mini-btn" onclick="clearMarkup()">🧼 CLEAR</button>
                         </div>
 
-                        <!-- Row 2: Sketch Correction & Blueprint Conversion Actions -->
+                        <!-- Row 2: Capture & Send to Antigravity Actions -->
                         <div class="cam-ctrl-row action-row">
-                            <button class="cyber-action-btn btn-retake" onclick="returnToLiveCam()" title="Reset review and return to live camera stream (Shortcut: Esc or R)">
+                            <button class="cyber-action-btn btn-retake" onclick="returnToLiveCam()" title="Return to live camera to retake or snap another view">
                                 <span class="action-icon">📸</span>
-                                <span>RETAKE</span>
+                                <span>LIVE / RETAKE</span>
                             </button>
-                            <button class="cyber-action-btn btn-refine-sketch" onclick="refineSketchWithAnnotations()" title="Regenerate line-art contours incorporating your annotations and drawn corrections">
-                                <span class="action-icon">🔄</span>
-                                <span>REFINE SKETCH</span>
+                            <button class="cyber-action-btn" onclick="triggerDeskCamUpload()" title="Upload a different photo into this view slot">
+                                <span class="action-icon">📂</span>
+                                <span>UPLOAD</span>
                             </button>
-                            <button class="cyber-action-btn btn-ai-spec" id="btn-ai-spec-match" onclick="identifyObjectWithAI()" title="Identify brand/model with AI and snap to official manufacturer CAD specifications">
-                                <span class="action-icon">🤖</span>
-                                <span>AI SPEC MATCH</span>
+                            <button class="cyber-action-btn btn-bambu" id="btn-send-cam-agy" onclick="sendDeskCamToAntigravity()" title="Save annotated photo(s) to HUD state and copy prompt for Antigravity">
+                                <span class="action-icon">🚀</span>
+                                <span>SEND TO ANTIGRAVITY</span>
                             </button>
-                            <button class="cyber-action-btn btn-bambu" onclick="convertSketchToBlueprint()" title="Convert confirmed line-art sketch to dimensioned blueprint and 3D preview">
-                                <span class="action-icon">📋</span>
-                                <span>CONVERT TO BLUEPRINT (3D)</span>
-                            </button>
-                            <button class="cyber-mini-btn" onclick="copyVisionImageOnly()" title="Copy PNG image directly to clipboard">📋 COPY IMAGE</button>
-                            <button class="cyber-mini-btn" onclick="downloadVisionImage()" title="Download rectified PNG file">💾 SAVE PNG</button>
+                            <button class="cyber-mini-btn" onclick="downloadVisionImage()" title="Save annotated PNG file">💾 SAVE PNG</button>
                         </div>
                     </div>
                 </div>
@@ -521,99 +360,98 @@
                     </div>
                     <div class="stage-header-actions">
                         <button class="cyber-mini-btn btn-new-bp" id="btn-bp-new" onclick="clearBlueprintSession()" title="Start fresh clean blueprint">📄 NEW / CLEAR</button>
-                        <button class="cyber-mini-btn" onclick="runVisionAutoAnalysis()" title="Extract contour dimensions using OpenCV">🔍 EXTRACT CONTOURS</button>
                         <button class="cyber-mini-btn" onclick="resetParametricDefaults()" title="Reset caliper overrides to detected values">🔄 RESET VALUES</button>
-                        <button class="cyber-action-btn btn-bambu" onclick="buildInFusionFromBlueprint()" title="Compile truly parametric model and send to Fusion 360">
-                            <span class="action-icon">🚀</span>
-                            <span>BUILD IN FUSION 360</span>
-                        </button>
                     </div>
                 </div>
 
                 <div class="blueprint-container">
-                    <!-- Left Column: 2D Orthographic Technical Drawing -->
-                    <div class="blueprint-left-col">
-                        <div class="blueprint-drawing-card">
-                            <div class="blueprint-card-header">
-                                <span class="blueprint-card-title">📐 2D ORTHOGRAPHIC PROJECTION</span>
-                                <div class="blueprint-view-toggles">
-                                    <button class="cyber-mini-btn active" id="btn-bp-view-all" onclick="setBlueprintDrawMode('all')">ALL VIEWS</button>
-                                    <button class="cyber-mini-btn" id="btn-bp-view-top" onclick="setBlueprintDrawMode('top')">TOP</button>
-                                    <button class="cyber-mini-btn" id="btn-bp-view-front" onclick="setBlueprintDrawMode('front')">FRONT</button>
-                                    <button class="cyber-mini-btn" id="btn-bp-view-side" onclick="setBlueprintDrawMode('side')">SIDE</button>
-                                </div>
-                                <div class="blueprint-markup-toggles" style="display:flex; align-items:center; gap:6px; margin-left:auto;">
-                                    <button class="cyber-mini-btn" id="btn-bp-tool-pen" onclick="setBlueprintMarkupTool('pen')" title="Draw or circle features on blueprint">✏️ ANNOTATE</button>
-                                    <button class="cyber-mini-btn" id="btn-bp-tool-callout" onclick="setBlueprintMarkupTool('callout')" title="Drop an annotation callout note on blueprint">🏷️ CALLOUT</button>
-                                    <button class="cyber-mini-btn" onclick="clearBlueprintMarkup()" title="Wipe blueprint annotations">🧼 CLEAR</button>
-                                </div>
-                            </div>
-                            <div class="blueprint-canvas-wrap" id="blueprint-canvas-wrap">
-                                <svg id="blueprint-svg" class="blueprint-svg" viewBox="0 0 600 400" preserveAspectRatio="xMidYMid meet">
-                                    <!-- Dynamic SVG Technical Drawing generated by blueprint engine -->
-                                </svg>
-                                <canvas id="blueprint-markup-canvas" class="blueprint-markup-canvas"></canvas>
-                            </div>
-                            <div class="blueprint-scale-tag" id="blueprint-scale-tag">SCALE: 1:1 CALIBRATED (1" = 25.4mm)</div>
+                    <!-- Panel 2: 3D Solid Preview (Top in Portrait, Top-Right in Landscape) -->
+                    <div class="blueprint-3d-card">
+                        <div class="blueprint-card-header">
+                            <span class="blueprint-card-title">🧊 3D SOLID PREVIEW</span>
+                            <span class="blueprint-hint-tag">DRAG TO ROTATE // PINCH/WHEEL TO ZOOM</span>
+                        </div>
+                        <div class="blueprint-3d-wrap" id="blueprint-3d-wrap">
+                            <canvas id="blueprint-3d-canvas"></canvas>
                         </div>
                     </div>
 
-                    <!-- Right Column: 3D WebGL Inspection & Caliper Parameter Table -->
-                    <div class="blueprint-right-col">
-                        <!-- 3D Solid Preview Box -->
-                        <div class="blueprint-3d-card">
-                            <div class="blueprint-card-header">
-                                <span class="blueprint-card-title">🧊 3D SOLID PREVIEW</span>
-                                <span class="blueprint-hint-tag">DRAG TO ROTATE // PINCH/WHEEL TO ZOOM</span>
+                    <!-- Panel 1: 2D Orthographic Technical Drawing (Middle in Portrait, Left in Landscape) -->
+                    <div class="blueprint-drawing-card">
+                        <div class="blueprint-card-header">
+                            <span class="blueprint-card-title">📐 2D ORTHOGRAPHIC PROJECTION</span>
+                            <div class="blueprint-view-toggles">
+                                <button class="cyber-mini-btn active" id="btn-bp-view-all" onclick="setBlueprintDrawMode('all')">ALL VIEWS</button>
+                                <button class="cyber-mini-btn" id="btn-bp-view-top" onclick="setBlueprintDrawMode('top')">TOP</button>
+                                <button class="cyber-mini-btn" id="btn-bp-view-front" onclick="setBlueprintDrawMode('front')">FRONT</button>
+                                <button class="cyber-mini-btn" id="btn-bp-view-side" onclick="setBlueprintDrawMode('side')">SIDE</button>
                             </div>
-                            <div class="blueprint-3d-wrap" id="blueprint-3d-wrap">
-                                <canvas id="blueprint-3d-canvas"></canvas>
+                            <div class="blueprint-markup-toggles">
+                                <button class="cyber-mini-btn" id="btn-bp-tool-pen" onclick="setBlueprintMarkupTool('pen')" title="Draw or circle features on blueprint">✏️ ANNOTATE</button>
+                                <button class="cyber-mini-btn" id="btn-bp-tool-callout" onclick="setBlueprintMarkupTool('callout')" title="Drop an annotation callout note on blueprint">🏷️ CALLOUT</button>
+                                <button class="cyber-mini-btn" onclick="clearBlueprintMarkup()" title="Wipe blueprint annotations">🧼 CLEAR</button>
                             </div>
                         </div>
+                        <div class="blueprint-canvas-wrap" id="blueprint-canvas-wrap">
+                            <svg id="blueprint-svg" class="blueprint-svg" viewBox="0 0 600 400" preserveAspectRatio="xMidYMid meet">
+                                <!-- Dynamic SVG Technical Drawing generated by blueprint engine -->
+                            </svg>
+                            <canvas id="blueprint-markup-canvas" class="blueprint-markup-canvas"></canvas>
+                        </div>
+                        <div class="blueprint-scale-tag" id="blueprint-scale-tag">SCALE: 1:1 CALIBRATED (1" = 25.4mm)</div>
+                    </div>
 
-                        <!-- Parametric Caliper Override Table -->
-                        <div class="blueprint-table-card">
-                            <div class="blueprint-card-header">
-                                <span class="blueprint-card-title">📏 PARAMETRIC SPEC & CALIPER OVERRIDES</span>
+                    <!-- Panel 3: Parametric Caliper Override Table (Bottom in Portrait, Bottom-Right in Landscape) -->
+                    <div class="blueprint-table-card">
+                        <div class="blueprint-card-header">
+                            <span class="blueprint-card-title">📏 PARAMETRIC SPEC & CALIPER OVERRIDES</span>
+                            <div class="blueprint-table-header-actions">
+                                <button class="cyber-mini-btn btn-caliper-toggle" id="btn-bp-caliper-mode" onclick="toggleCaliperMode('blueprint')" title="Sequential Caliper Auto-Advance Mode">📏 CALIPER MODE</button>
                                 <button class="cyber-mini-btn" onclick="addNewBlueprintParam()">+ ADD PARAM</button>
                             </div>
-                            <div class="blueprint-table-scroll">
-                                <table class="blueprint-table" id="blueprint-param-table">
-                                    <thead>
-                                        <tr>
-                                            <th>PARAMETER</th>
-                                            <th>DETECTED (mm)</th>
-                                            <th>OVERRIDE (mm)</th>
-                                            <th>FEATURE / PURPOSE</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="blueprint-param-tbody">
-                                        <!-- Dynamically generated rows -->
-                                    </tbody>
-                                </table>
-                            </div>
+                        </div>
+                        <!-- Sequential Caliper Mode Panel (Blueprint) -->
+                        <div class="caliper-mode-panel" id="bp-caliper-panel" style="display:none;"></div>
+                        <div class="blueprint-table-scroll" id="blueprint-table-scroll">
+                            <table class="blueprint-table" id="blueprint-param-table">
+                                <thead>
+                                    <tr>
+                                        <th>PARAMETER</th>
+                                        <th>DETECTED (mm)</th>
+                                        <th>OVERRIDE (mm)</th>
+                                        <th>FEATURE / PURPOSE</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="blueprint-param-tbody">
+                                    <!-- Dynamically generated rows -->
+                                </tbody>
+                            </table>
                         </div>
                     </div>
                 </div>
 
                 <!-- Bottom Status Bar -->
                 <div class="blueprint-footer-bar">
-                    <div class="blueprint-status-text" id="blueprint-status-text">READY // Adjust values with calipers or export directly to Bambu / xTool / Fusion</div>
+                    <div class="blueprint-status-text" id="blueprint-status-text">READY // Adjust caliper values or dispatch directly</div>
                     <div class="blueprint-footer-actions">
-                        <button class="cyber-mini-btn" onclick="copyBlueprintSpecJson()" title="Copy JSON schema for AI or records">📋 COPY SPEC JSON</button>
-                        <button class="cyber-mini-btn" onclick="copyBlueprintPrompt()" title="Copy prompt with exact caliper dimensions">📋 COPY FOR ANTIGRAVITY</button>
-                        <button class="cyber-action-btn btn-direct-bambu" onclick="exportDirectToBambu()" title="Generate 3D STL/3MF and launch Bambu Studio directly without Fusion 360">
-                            <span class="action-icon">🖨️</span>
-                            <span>DIRECT TO BAMBU</span>
-                        </button>
-                        <button class="cyber-action-btn btn-direct-xtool" onclick="sendDirectToXTool()" title="Export 2D cutting vectors directly to xTool Laser without Fusion 360">
-                            <span class="action-icon">⚡</span>
-                            <span>SEND TO XTOOL</span>
-                        </button>
-                        <button class="cyber-action-btn btn-bambu" onclick="buildInFusionFromBlueprint()">
-                            <span class="action-icon">🚀</span>
-                            <span>BUILD IN FUSION 360</span>
-                        </button>
+                        <div class="blueprint-copy-row">
+                            <button class="cyber-mini-btn" onclick="copyBlueprintSpecJson()" title="Copy JSON schema for records">📋 COPY JSON</button>
+                            <button class="cyber-mini-btn" onclick="copyBlueprintPrompt()" title="Copy prompt with exact caliper dimensions">📋 COPY PROMPT</button>
+                        </div>
+                        <div class="blueprint-send-row">
+                            <button class="cyber-action-btn btn-direct-bambu" onclick="exportDirectToBambu()" title="Generate 3D STL/3MF and launch Bambu Studio">
+                                <span class="action-icon">🖨️</span>
+                                <span>BAMBU</span>
+                            </button>
+                            <button class="cyber-action-btn btn-direct-xtool" onclick="sendDirectToXTool()" title="Export 2D cutting vectors to xTool Laser">
+                                <span class="action-icon">⚡</span>
+                                <span>XTOOL</span>
+                            </button>
+                            <button class="cyber-action-btn btn-bambu" onclick="buildInFusionFromBlueprint()" title="Compile parametric model and build in Fusion 360">
+                                <span class="action-icon">🚀</span>
+                                <span>FUSION</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </section>
@@ -644,37 +482,21 @@
 
                     <!-- Dedicated Action Buttons -->
                     <div class="assistant-actions-grid">
-                        <div class="assistant-action-card btn-dock-deck" onclick="dockDualDeck(0.67)">
-                            <span class="action-card-glow"></span>
-                            <span class="action-card-icon">🖥️</span>
-                            <div class="action-card-content" style="flex:1;">
-                                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                                    <span class="action-card-title">SNAP DUAL DECK</span>
-                                    <div class="deck-ratio-bar">
-                                        <button class="cyber-tiny-btn" onclick="event.stopPropagation(); dockDualDeck(0.67)">2/3 : 1/3</button>
-                                        <button class="cyber-tiny-btn" onclick="event.stopPropagation(); dockDualDeck(0.50)">1/2 : 1/2</button>
-                                        <button class="cyber-tiny-btn" onclick="event.stopPropagation(); dockDualDeck(0.75)">3/4 : 1/4</button>
-                                    </div>
-                                </div>
-                                <span class="action-card-subtitle">Auto-scale to any screen & pin across all virtual desktops</span>
-                            </div>
-                        </div>
-
-                        <button class="assistant-action-card btn-open-agy" onclick="openAntigravity()" title="Open Antigravity chat controller in new tab">
-                            <span class="action-card-glow"></span>
-                            <span class="action-card-icon">🚀</span>
-                            <div class="action-card-content">
-                                <span class="action-card-title">OPEN ANTIGRAVITY</span>
-                                <span class="action-card-subtitle">Launch chat controller in a new browser tab</span>
-                            </div>
-                        </button>
-
-                        <button class="assistant-action-card btn-copy-context" onclick="copyHandoffInstructions()" title="Copy handoff context prompt to paste into Antigravity">
+                        <button class="assistant-action-card btn-copy-context" onclick="copyHandoffInstructions()" title="Copy handoff context prompt to paste into Antigravity on your main screen">
                             <span class="action-card-glow"></span>
                             <span class="action-card-icon">📋</span>
                             <div class="action-card-content">
-                                <span class="action-card-title">COPY INSTRUCTIONS</span>
-                                <span class="action-card-subtitle">Copy Bud-E context prompt for fresh Antigravity conversations</span>
+                                <span class="action-card-title">COPY HANDOFF INSTRUCTIONS</span>
+                                <span class="action-card-subtitle">Copy Bud-E HUD & Desk Cam onboarding prompt for a fresh Antigravity chat on your main screen</span>
+                            </div>
+                        </button>
+
+                        <button class="assistant-action-card btn-open-agy" onclick="openAntigravity()" title="Open Antigravity in browser">
+                            <span class="action-card-glow"></span>
+                            <span class="action-card-icon">🚀</span>
+                            <div class="action-card-content">
+                                <span class="action-card-title">OPEN ANTIGRAVITY WEB</span>
+                                <span class="action-card-subtitle">Launch Antigravity web remote if needed</span>
                             </div>
                         </button>
                     </div>
@@ -687,387 +509,12 @@
                 </div>
             </section>
 
-            <!-- APP 8: HOT KEY MACRO KEYBOARD -->
-            <section class="stage-view" id="stage-macros">
-                <div class="stage-header">
-                    <div class="stage-title-wrap">
-                        <span class="stage-icon">⌨️</span>
-                        <span class="stage-title">HOT KEY MACRO KEYPAD</span>
-                    </div>
-                    <div class="stage-actions">
-                        <div class="target-app-selector">
-                            <span class="target-label">KEY TARGET:</span>
-                            <button class="cyber-mini-btn active" id="macro-target-fusion" onclick="setMacroTarget('fusion')" title="Dispatch keystrokes directly to Autodesk Fusion 360 on 43-inch TV">📐 FUSION 360</button>
-                            <button class="cyber-mini-btn" id="macro-target-active" onclick="setMacroTarget('active')" title="Dispatch keystrokes to whatever program was active before touching the touch deck">🪟 ACTIVE APP</button>
-                        </div>
-                        <span class="pulse-tag">DECK READY</span>
-                    </div>
-                </div>
-                <div class="stage-body macros-stage-body">
-                    <div class="macro-groups-container">
-                        <!-- Fusion 360 CAD Shortcuts -->
-                        <div class="macro-group-card">
-                            <div class="macro-group-header">
-                                <span class="macro-group-title">📐 FUSION 360 CAD ACTIONS</span>
-                            </div>
-                            <div class="macro-grid">
-                                <button class="macro-key-btn" onclick="triggerMacro('extrude')" title="Extrude selected sketch (E)">
-                                    <span class="macro-key-label">EXTRUDE</span>
-                                    <span class="macro-key-badge">E</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('sketch')" title="Create sketch (S)">
-                                    <span class="macro-key-label">SKETCH</span>
-                                    <span class="macro-key-badge">S</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('dimension')" title="Dimension constraint (D)">
-                                    <span class="macro-key-label">DIMENSION</span>
-                                    <span class="macro-key-badge">D</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('fillet')" title="Add fillet/round (F)">
-                                    <span class="macro-key-label">FILLET</span>
-                                    <span class="macro-key-badge">F</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('press_pull')" title="Press Pull (Q)">
-                                    <span class="macro-key-label">PRESS PULL</span>
-                                    <span class="macro-key-badge">Q</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('measure')" title="Measure tool (I)">
-                                    <span class="macro-key-label">MEASURE</span>
-                                    <span class="macro-key-badge">I</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('fit_view')" title="Fit model to view (F6 / Home)">
-                                    <span class="macro-key-label">FIT VIEW</span>
-                                    <span class="macro-key-badge">FIT</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('undo')" title="Undo (Ctrl+Z)">
-                                    <span class="macro-key-label">UNDO</span>
-                                    <span class="macro-key-badge">^Z</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('redo')" title="Redo (Ctrl+Y)">
-                                    <span class="macro-key-label">REDO</span>
-                                    <span class="macro-key-badge">^Y</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Windows OS & Workspace Macros -->
-                        <div class="macro-group-card">
-                            <div class="macro-group-header">
-                                <span class="macro-group-title">🪟 WINDOWS OS & DOCK CONTROLS</span>
-                            </div>
-                            <div class="macro-grid">
-                                <button class="macro-key-btn" onclick="triggerMacro('snip')" title="Screen snip capture tool">
-                                    <span class="macro-key-label">SNIP TOOL</span>
-                                    <span class="macro-key-badge">WIN+S</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('task_view')" title="Task view / Virtual desktops">
-                                    <span class="macro-key-label">TASK VIEW</span>
-                                    <span class="macro-key-badge">WIN+TAB</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('show_desktop')" title="Toggle show desktop">
-                                    <span class="macro-key-label">DESKTOP</span>
-                                    <span class="macro-key-badge">WIN+D</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('desktop_left')" title="Switch to previous virtual desktop">
-                                    <span class="macro-key-label">DESK ◀</span>
-                                    <span class="macro-key-badge">^WIN+←</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="triggerMacro('desktop_right')" title="Switch to next virtual desktop">
-                                    <span class="macro-key-label">DESK ▶</span>
-                                    <span class="macro-key-badge">^WIN+→</span>
-                                </button>
-                                <button class="macro-key-btn btn-highlight" onclick="dockDualDeck()" title="Snap HUD & Antigravity (2/3 : 1/3)">
-                                    <span class="macro-key-label">SNAP DOCK</span>
-                                    <span class="macro-key-badge">2/3 : 1/3</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Fabrication & Tooling Macros -->
-                        <div class="macro-group-card">
-                            <div class="macro-group-header">
-                                <span class="macro-group-title">⚡ FABRICATION & TOOLING</span>
-                            </div>
-                            <div class="macro-grid">
-                                <button class="macro-key-btn btn-bambu-macro" onclick="dispatchToBambu()" title="Generate 3MF and dispatch to Bambu Studio">
-                                    <span class="macro-key-label">BAMBU 3MF</span>
-                                    <span class="macro-key-badge">H2D</span>
-                                </button>
-                                <button class="macro-key-btn btn-xtool-macro" onclick="dispatchToxTool()" title="Calibrate kerf and prepare xTool cut">
-                                    <span class="macro-key-label">XTOOL P2S</span>
-                                    <span class="macro-key-badge">0.12mm</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="refreshViewportView()" title="Capture and render isometric viewport">
-                                    <span class="macro-key-label">SNAP 3D VIEW</span>
-                                    <span class="macro-key-badge">ISO</span>
-                                </button>
-                                <button class="macro-key-btn" onclick="fetchParameters()" title="Poll and refresh parameters from Fusion">
-                                    <span class="macro-key-label">SYNC CAD</span>
-                                    <span class="macro-key-badge">F5</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- APP 9: VIRTUAL KEYBOARD & TRACKPAD (PORTRAIT STACKED) -->
-            <section class="stage-view" id="stage-deckinput">
-                <div class="stage-header">
-                    <div class="stage-title-wrap">
-                        <span class="stage-icon">⌨️</span>
-                        <span class="stage-title">VIRTUAL KEYBOARD & TRACKPAD</span>
-                    </div>
-                    <div class="stage-actions">
-                        <div class="target-app-selector">
-                            <span class="target-label">KEY TARGET:</span>
-                            <button class="cyber-mini-btn active" id="deckinput-target-fusion" onclick="setDeckInputTarget('fusion')" title="Send keys to Autodesk Fusion 360 directly">📐 FUSION 360</button>
-                            <button class="cyber-mini-btn" id="deckinput-target-active" onclick="setDeckInputTarget('active')" title="Send keys to whatever program was active before touching deck">🪟 ACTIVE APP</button>
-                        </div>
-                        <div class="deckinput-mode-tabs">
-                            <button class="cyber-mini-btn active" id="tab-input-qwerty" onclick="setKeyboardMode('qwerty')">🔤 QWERTY</button>
-                            <button class="cyber-mini-btn" id="tab-input-numpad" onclick="setKeyboardMode('numpad')">🔢 NUMPAD (CAD)</button>
-                            <button class="cyber-mini-btn" id="tab-input-shortcuts" onclick="setKeyboardMode('shortcuts')">⚡ SHORTCUTS</button>
-                        </div>
-                        <span class="pulse-tag">TOUCH DECK ACTIVE</span>
-                    </div>
-                </div>
-
-                <div class="stage-body deckinput-stage-body">
-                    <!-- TOP REGION: VIRTUAL KEYBOARD -->
-                    <div class="deckinput-section deckinput-keyboard-section" id="deckinput-keyboard-area">
-                        <!-- Quick text send strip -->
-                        <div class="deckinput-quicksend-bar">
-                            <input type="text" id="deckinput-text-input" placeholder="Type or paste text here to dispatch directly..." onkeydown="if(event.key==='Enter') sendDirectTextInput()">
-                            <button class="cyber-mini-btn" onclick="sendDirectTextInput()" title="Dispatch full text string to active window">SEND ➔</button>
-                            <button class="cyber-mini-btn" onclick="clearDirectTextInput()" title="Clear text">CLEAR</button>
-                        </div>
-
-                        <!-- Sticky Modifier Indicator Bar -->
-                        <div class="deckinput-modifiers-bar">
-                            <button class="cyber-modifier-btn" id="mod-shift" onclick="toggleModifier('shift')">⇧ SHIFT</button>
-                            <button class="cyber-modifier-btn" id="mod-ctrl" onclick="toggleModifier('ctrl')">⌃ CTRL</button>
-                            <button class="cyber-modifier-btn" id="mod-alt" onclick="toggleModifier('alt')">⌥ ALT</button>
-                            <button class="cyber-modifier-btn" id="mod-win" onclick="toggleModifier('win')">⊞ WIN</button>
-                            <button class="cyber-mini-btn" style="margin-left:auto;" onclick="sendKeyTap('esc')">ESC</button>
-                            <button class="cyber-mini-btn" onclick="sendKeyTap('tab')">TAB</button>
-                            <button class="cyber-mini-btn" onclick="sendKeyTap('bksp')">⌫ BKSP</button>
-                            <button class="cyber-mini-btn" onclick="sendKeyTap('del')">DEL</button>
-                        </div>
-
-                        <!-- QWERTY Keyboard Matrix -->
-                        <div class="keyboard-matrix-container" id="kb-matrix-qwerty">
-                            <!-- Injected by app.js -->
-                        </div>
-
-                        <!-- Numpad / CAD Matrix -->
-                        <div class="keyboard-matrix-container" id="kb-matrix-numpad" style="display:none;">
-                            <!-- Injected by app.js -->
-                        </div>
-
-                        <!-- Shortcuts Matrix -->
-                        <div class="keyboard-matrix-container" id="kb-matrix-shortcuts" style="display:none;">
-                            <!-- Injected by app.js -->
-                        </div>
-                    </div>
-
-                    <!-- DIVIDER BAR WITH SENSITIVITY AND CONTROLS -->
-                    <div class="deckinput-divider">
-                        <div class="divider-label">
-                            <span class="label-title">🖱️ TRACKPAD SURFACE</span>
-                            <span class="sub-label">(TOUCH & GLIDE // TAP TO CLICK)</span>
-                        </div>
-                        <div class="trackpad-sens-controls">
-                            <span style="font-size:10px; color:#6C92BF; font-weight:bold;">SENSITIVITY:</span>
-                            <button class="sens-pill" data-sens="0.75" onclick="setTrackpadSensitivity(0.75)">0.75x</button>
-                            <button class="sens-pill active" data-sens="1.2" onclick="setTrackpadSensitivity(1.2)">1.2x</button>
-                            <button class="sens-pill" data-sens="1.8" onclick="setTrackpadSensitivity(1.8)">1.8x</button>
-                            <button class="sens-pill" data-sens="2.5" onclick="setTrackpadSensitivity(2.5)">2.5x</button>
-                        </div>
-                    </div>
-
-                    <!-- BOTTOM REGION: TRACKPAD SURFACE & CLICK BARS -->
-                    <div class="deckinput-section deckinput-trackpad-section">
-                        <div class="trackpad-touch-surface" id="deckinput-trackpad" title="Touch & glide cursor across your screens. Tap for left click.">
-                            <!-- Central HUD Crosshair & Instructions -->
-                            <div class="trackpad-hud-overlay">
-                                <div class="hud-crosshair"></div>
-                                <span class="hud-guide-text">GLIDE TO MOVE CURSOR // TAP TO CLICK</span>
-                            </div>
-                            
-                            <!-- Scroll Zone along the right edge -->
-                            <div class="trackpad-scroll-zone" id="deckinput-scroll-zone" title="Drag vertically here to scroll wheel (Zoom CAD / Scroll page)">
-                                <span class="scroll-tag">↕ SCROLL</span>
-                            </div>
-
-                            <!-- Touch visual ripple element -->
-                            <div class="touch-ripple" id="trackpad-touch-ripple"></div>
-                        </div>
-
-                        <!-- Physical Tactile Mouse Click Buttons -->
-                        <div class="trackpad-click-bar">
-                            <button class="cyber-mouse-btn btn-left-click" id="btn-mouse-left" onpointerdown="onMouseBtnDown('left')" onpointerup="onMouseBtnUp('left')">
-                                <span class="btn-icon">🖱️</span>
-                                <span class="btn-text">LEFT CLICK</span>
-                            </button>
-                            
-                            <button class="cyber-mouse-btn btn-middle-click" id="btn-mouse-middle" onpointerdown="onMouseBtnDown('middle')" onpointerup="onMouseBtnUp('middle')" title="Middle mouse button: Pan in Fusion 360, Shift+Middle for 3D Orbit">
-                                <span class="btn-icon">🎯</span>
-                                <span class="btn-text">MIDDLE / CAD PAN</span>
-                            </button>
-                            
-                            <button class="cyber-mouse-btn btn-drag-lock" id="btn-drag-lock" onclick="toggleDragLock()" title="Locks Left Click down for dragging objects or windows">
-                                <span class="btn-icon">🔒</span>
-                                <span class="btn-text" id="drag-lock-label">DRAG LOCK: OFF</span>
-                            </button>
-
-                            <button class="cyber-mouse-btn btn-right-click" id="btn-mouse-right" onpointerdown="onMouseBtnDown('right')" onpointerup="onMouseBtnUp('right')">
-                                <span class="btn-icon">📋</span>
-                                <span class="btn-text">RIGHT CLICK</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- APP 10: TELEMETRY & CONNECTION STATUS DASHBOARD -->
-            <section class="stage-view" id="stage-status">
-                <div class="stage-header">
-                    <div class="stage-title-wrap">
-                        <span class="stage-icon">📊</span>
-                        <span class="stage-title">SYSTEM CONNECTION & TELEMETRY STATUS</span>
-                    </div>
-                    <div class="stage-actions">
-                        <button class="cyber-mini-btn" onclick="pollStatusDashboard()">🔄 REFRESH TELEMETRY</button>
-                    </div>
-                </div>
-                <div class="stage-body status-stage-body">
-                    <div class="status-grid-container">
-                        <!-- Card 1: Fusion 360 -->
-                        <div class="status-device-card" id="card-fusion-status">
-                            <div class="device-card-header">
-                                <div class="device-name"><span class="device-icon">📐</span> AUTODESK FUSION 360</div>
-                                <span class="device-badge badge-standby" id="status-fusion-badge">CHECKING...</span>
-                            </div>
-                            <div class="device-details">
-                                <div class="detail-row"><span class="detail-label">BRIDGE SOCKET:</span> <span class="detail-val" id="status-fusion-socket">127.0.0.1:49152</span></div>
-                                <div class="detail-row"><span class="detail-label">ACTIVE PARAMETERS:</span> <span class="detail-val" id="status-fusion-param-count">--</span></div>
-                                <div class="detail-row"><span class="detail-label">DOCUMENT NAME:</span> <span class="detail-val" id="status-fusion-doc">--</span></div>
-                            </div>
-                            <div class="device-actions">
-                                <button class="cyber-mini-btn" onclick="fetchParameters()">SYNC PARAMETERS</button>
-                                <button class="cyber-mini-btn" onclick="triggerMacro('reconnect_fusion')">RECONNECT</button>
-                            </div>
-                        </div>
-
-                        <!-- Card 2: Bambu Lab H2D 3D Printer -->
-                        <div class="status-device-card">
-                            <div class="device-card-header">
-                                <div class="device-name"><span class="device-icon">🖨️</span> BAMBU LAB H2D</div>
-                                <span class="device-badge badge-online">LAN READY</span>
-                            </div>
-                            <div class="device-details">
-                                <div class="detail-row"><span class="detail-label">CONNECTION:</span> <span class="detail-val">Local Network (LAN Mode)</span></div>
-                                <div class="detail-row"><span class="detail-label">DISPATCHER:</span> <span class="detail-val">Automatic 3MF Export</span></div>
-                                <div class="detail-row"><span class="detail-label">NOZZLE / BED:</span> <span class="detail-val">0.4mm Hardened / PEI Textured</span></div>
-                            </div>
-                            <div class="device-actions">
-                                <button class="cyber-mini-btn btn-bambu" onclick="dispatchToBambu()">TEST 3MF EXPORT</button>
-                            </div>
-                        </div>
-
-                        <!-- Card 3: xTool P2S Laser Cutter -->
-                        <div class="status-device-card">
-                            <div class="device-card-header">
-                                <div class="device-name"><span class="device-icon">⚡</span> XTOOL P2S LASER</div>
-                                <span class="device-badge badge-standby">STANDBY</span>
-                            </div>
-                            <div class="device-details">
-                                <div class="detail-row"><span class="detail-label">OPTICAL POWER:</span> <span class="detail-val">55W CO2 Laser</span></div>
-                                <div class="detail-row"><span class="detail-label">KERF COMPENSATION:</span> <span class="detail-val">0.12 mm</span></div>
-                                <div class="detail-row"><span class="detail-label">PASS-THROUGH:</span> <span class="detail-val">Automatic Conveyor Ready</span></div>
-                            </div>
-                            <div class="device-actions">
-                                <button class="cyber-mini-btn btn-xtool" onclick="dispatchToxTool()">VERIFY KERF</button>
-                            </div>
-                        </div>
-
-                        <!-- Card 4: Desk Overhead Camera -->
-                        <div class="status-device-card">
-                            <div class="device-card-header">
-                                <div class="device-name"><span class="device-icon">📹</span> DESK OVERHEAD CAM</div>
-                                <span class="device-badge badge-online">1080p FOV</span>
-                            </div>
-                            <div class="device-details">
-                                <div class="detail-row"><span class="detail-label">STREAM STATUS:</span> <span class="detail-val">Active Virtual Feed</span></div>
-                                <div class="detail-row"><span class="detail-label">CALIBRATION GRID:</span> <span class="detail-val">A3 Cutting Mat Grid</span></div>
-                                <div class="detail-row"><span class="detail-label">VISION MODEL:</span> <span class="detail-val">Gemini 2.5 Flash Multimodal</span></div>
-                            </div>
-                            <div class="device-actions">
-                                <button class="cyber-mini-btn" onclick="captureAndAnalyzeDesk()">INSPECT BENCH</button>
-                            </div>
-                        </div>
-
-                        <!-- Card 5: Antigravity AI Controller -->
-                        <div class="status-device-card">
-                            <div class="device-card-header">
-                                <div class="device-name"><span class="device-icon">🤖</span> GOOGLE ANTIGRAVITY</div>
-                                <span class="device-badge badge-online">INTEGRATED</span>
-                            </div>
-                            <div class="device-details">
-                                <div class="detail-row"><span class="detail-label">SESSION ID:</span> <span class="detail-val">547f0b82-4179...</span></div>
-                                <div class="detail-row"><span class="detail-label">LAYOUT MODE:</span> <span class="detail-val">2/3 HUD : 1/3 Chat</span></div>
-                                <div class="detail-row"><span class="detail-label">TRANSCRIPT:</span> <span class="detail-val" id="status-agy-transcript-val">Live Sync Active</span></div>
-                            </div>
-                            <div class="device-actions">
-                                <button class="cyber-mini-btn" onclick="openAntigravityRemote()">OPEN CHAT</button>
-                                <button class="cyber-mini-btn" onclick="copyHandoffInstructions()">COPY CONTEXT</button>
-                            </div>
-                        </div>
-
-                        <!-- Card 6: Spotify SMTC & Audio -->
-                        <div class="status-device-card">
-                            <div class="device-card-header">
-                                <div class="device-name"><span class="device-icon">🎵</span> SPOTIFY MEDIA</div>
-                                <span class="device-badge badge-online" id="status-spotify-badge">SMTC CONNECTED</span>
-                            </div>
-                            <div class="device-details">
-                                <div class="detail-row"><span class="detail-label">CURRENT TRACK:</span> <span class="detail-val" id="status-spotify-track">--</span></div>
-                                <div class="detail-row"><span class="detail-label">ARTIST:</span> <span class="detail-val" id="status-spotify-artist">--</span></div>
-                                <div class="detail-row"><span class="detail-label">PLAYBACK STATE:</span> <span class="detail-val" id="status-spotify-state">--</span></div>
-                            </div>
-                            <div class="device-actions">
-                                <button class="cyber-mini-btn" onclick="controlMedia('play_pause')">PLAY / PAUSE</button>
-                                <button class="cyber-mini-btn" onclick="switchDockApp('media')">OPEN MEDIA DECK</button>
-                            </div>
-                        </div>
-
-                        <!-- Card 7: Multi-Device LAN & Remote Terminal -->
-                        <div class="status-device-card" id="card-lan-status">
-                            <div class="device-card-header">
-                                <div class="device-name"><span class="device-icon">🌐</span> MULTI-DEVICE / LAN ACCESS</div>
-                                <span class="device-badge badge-online" id="status-lan-badge">LAN ACTIVE</span>
-                            </div>
-                            <div class="device-details">
-                                <div class="detail-row"><span class="detail-label">HOST MACHINE:</span> <span class="detail-val" id="status-lan-hostname">--</span></div>
-                                <div class="detail-row"><span class="detail-label">LAN DECK URL:</span> <span class="detail-val" id="status-lan-url" style="color:var(--border-cyan); font-weight:bold;">http://--:8080</span></div>
-                                <div class="detail-row"><span class="detail-label">FUSION SOCKET:</span> <span class="detail-val" id="status-lan-fusion">0.0.0.0:49152</span></div>
-                            </div>
-                            <div class="device-actions">
-                                <button class="cyber-mini-btn" onclick="copyLanUrl()">📋 COPY LAN URL</button>
-                                <button class="cyber-mini-btn" onclick="openSettingsModal()">⚙️ CONFIGURE</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
             <!-- APP 10: SETTINGS WIDGET -->
             <section class="stage-view" id="stage-settings">
                 <div class="stage-header">
                     <div class="stage-title-wrap">
                         <span class="stage-icon">⚙️</span>
-                        <span class="stage-title">SYSTEM CONFIGURATION & AI BRAIN</span>
+                        <span class="stage-title">SYSTEM CONFIGURATION</span>
                     </div>
                     <div class="stage-actions">
                         <button class="cyber-action-btn btn-bambu" onclick="saveSettingsFromStage()">💾 SAVE SETTINGS</button>
@@ -1076,19 +523,28 @@
                 <div class="stage-body settings-stage-body">
                     <div class="settings-card-container">
                         <div class="settings-section-card">
-                            <div class="section-card-title">⚡ GOOGLE GEMINI AI BRAIN</div>
+                            <div class="section-card-title">🌐 WORKSHOP NETWORK & FUSION BRIDGE</div>
                             <div class="form-group">
-                                <label>GOOGLE GEMINI API KEY</label>
-                                <input type="password" id="stage-cfg-gemini-key" class="cyber-input" placeholder="AIzaSy... (from aistudio.google.com)">
-                                <span class="form-hint">Stored locally in your secure Bud-E backend configuration.</span>
+                                <label>LOCAL NETWORK (LAN) HUD URL</label>
+                                <div style="display:flex; gap:8px; align-items:center;">
+                                    <input type="text" id="stage-cfg-lan-url" class="cyber-input" readonly value="http://127.0.0.1:8080" style="color:var(--border-cyan); font-weight:bold;">
+                                    <button type="button" class="cyber-mini-btn" onclick="copyLanUrl()">📋 COPY</button>
+                                </div>
+                                <span class="form-hint">Open this link on any laptop, tablet, or phone on your Wi-Fi network.</span>
+                            </div>
+                            <div class="form-row-dual">
+                                <div class="form-group flex-2">
+                                    <label>FUSION 360 BRIDGE HOST</label>
+                                    <input type="text" id="stage-cfg-fusion-host" class="cyber-input" placeholder="127.0.0.1 (or Desktop IP)">
+                                    <span class="form-hint">Point this to your Desktop's LAN IP when accessing Bud-E remotely.</span>
+                                </div>
+                                <div class="form-group flex-1">
+                                    <label>PORT</label>
+                                    <input type="number" id="stage-cfg-fusion-port" class="cyber-input" placeholder="49152" value="49152">
+                                </div>
                             </div>
                             <div class="form-group">
-                                <label>GEMINI MODEL</label>
-                                <input type="text" id="stage-cfg-model-select" class="cyber-input" placeholder="gemini-2.5-flash">
-                                <span class="form-hint">Recommended: <code>gemini-2.5-flash</code> for lightning response, or <code>gemini-1.5-pro</code>.</span>
-                            </div>
-                            <div class="form-group">
-                                <label>MAKERSPACE PHYSICAL LOCATION</label>
+                                <label>WORKSHOP LOCATION</label>
                                 <input type="text" id="stage-cfg-location" class="cyber-input" placeholder="West Hills, CA">
                             </div>
                         </div>
@@ -1110,29 +566,6 @@
                                 </div>
                             </div>
                             <button type="button" class="cyber-mini-btn" style="margin-top: 8px;" onclick="testStageVoicePreview()">🔊 TEST VOICE SAMPLE</button>
-                        </div>
-
-                        <div class="settings-section-card">
-                            <div class="section-card-title">🌐 MULTI-DEVICE & HYBRID WORKSHOP LINK</div>
-                            <div class="form-group">
-                                <label>LOCAL NETWORK (LAN) DECK URL</label>
-                                <div style="display:flex; gap:8px; align-items:center;">
-                                    <input type="text" id="stage-cfg-lan-url" class="cyber-input" readonly value="http://127.0.0.1:8080" style="color:var(--border-cyan); font-weight:bold;">
-                                    <button type="button" class="cyber-mini-btn" onclick="copyLanUrl()">📋 COPY</button>
-                                </div>
-                                <span class="form-hint">Open this link in Chrome or Edge on any laptop, tablet, or phone on your Wi-Fi network.</span>
-                            </div>
-                            <div class="form-row-dual">
-                                <div class="form-group flex-2">
-                                    <label>FUSION 360 BRIDGE HOST</label>
-                                    <input type="text" id="stage-cfg-fusion-host" class="cyber-input" placeholder="127.0.0.1 (or Desktop IP)">
-                                    <span class="form-hint">Point this to your Desktop's LAN IP when running Bud-E locally on a laptop.</span>
-                                </div>
-                                <div class="form-group flex-1">
-                                    <label>PORT</label>
-                                    <input type="number" id="stage-cfg-fusion-port" class="cyber-input" placeholder="49152" value="49152">
-                                </div>
-                            </div>
                         </div>
                     </div>
                 </div>
@@ -1181,7 +614,7 @@
                 <span id="footer-notification">BUD-E ONLINE // READY TO MAKE</span>
             </div>
             <div class="footer-right">
-                <span>RESOLUTON: 2560x720 (CORSAIR XENEON ULTRA-WIDE COMPATIBLE)</span>
+                <span>HUD: 720×2560 PORTRAIT (iCUE WIDGET)</span>
                 <span class="corner-cross">+</span>
             </div>
         </footer>
@@ -1220,26 +653,16 @@
         </div>
     </div>
 
-    <!-- GEMINI BRAIN SETTINGS MODAL -->
+    <!-- WORKSHOP SETTINGS MODAL -->
     <div class="modal-overlay" id="settings-modal">
         <div class="cyber-modal">
             <div class="modal-header">
-                <span>⚡ BUD-E // GEMINI AI BRAIN CONFIG</span>
+                <span>⚙️ BUD-E // WORKSHOP SETTINGS</span>
                 <button class="close-btn" onclick="closeSettingsModal()">×</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
-                    <label>GOOGLE GEMINI API KEY</label>
-                    <input type="password" id="cfg-gemini-key" placeholder="AIzaSy... (from aistudio.google.com)">
-                    <span style="font-size:10px; color:#6C92BF; margin-top:2px;">Get a free API key at <a href="https://aistudio.google.com" target="_blank" style="color:var(--border-cyan);">aistudio.google.com</a></span>
-                </div>
-                <div class="form-group">
-                    <label>GEMINI MODEL</label>
-                    <input type="text" id="cfg-model-select" placeholder="e.g. gemini-2.5-flash, gemini-3.0, gemini-1.5-pro">
-                    <span style="font-size:10px; color:#6C92BF; margin-top:2px;">Type any model name available in your AI Studio account.</span>
-                </div>
-                <div class="form-group">
-                    <label>DEFAULT MAKERSPACE LOCATION</label>
+                    <label>DEFAULT WORKSHOP LOCATION</label>
                     <input type="text" id="cfg-location" placeholder="West Hills, CA">
                 </div>
                 <div class="form-group" style="border-top:1px dashed var(--border-cyan-dim); padding-top:8px; margin-top:4px;">
@@ -1264,7 +687,7 @@
                         <input type="text" id="cfg-lan-url" readonly value="http://127.0.0.1:8080" style="flex:1; background:rgba(0,10,20,0.8); border:1px solid var(--border-cyan); color:var(--border-cyan); font-weight:bold; font-size:11px; padding:4px 8px; border-radius:3px;">
                         <button type="button" class="cyber-mini-btn" onclick="copyLanUrl()">📋 COPY</button>
                     </div>
-                    <span style="font-size:10px; color:#6C92BF;">Open this URL on your laptop, phone, or tablet to access your Bud-E Deck wirelessly.</span>
+                    <span style="font-size:10px; color:#6C92BF;">Open this URL on your laptop, phone, or tablet to access your Bud-E HUD wirelessly.</span>
                 </div>
                 <div class="form-group" style="display:flex; flex-direction:row; gap:10px;">
                     <div style="flex:2;">
@@ -1279,7 +702,7 @@
             </div>
             <div class="modal-footer">
                 <button class="cyber-mini-btn" onclick="closeSettingsModal()">CANCEL</button>
-                <button class="cyber-action-btn btn-bambu" onclick="saveSettings()">SAVE & CONNECT BRAIN</button>
+                <button class="cyber-action-btn btn-bambu" onclick="saveSettings()">SAVE SETTINGS</button>
             </div>
         </div>
     </div>
@@ -1297,6 +720,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=1.5.1"></script>
+    <script src="app.js?v=2.3.6"></script>
 </body>
 </html>

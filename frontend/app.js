@@ -980,6 +980,11 @@ function renderParameters() {
     const container = document.getElementById('parameters-container');
     if (!container) return;
 
+    // Guard: Do not wipe or re-render if CAD Sequential Caliper Mode is active
+    if (typeof caliperModeState !== 'undefined' && caliperModeState.cad && caliperModeState.cad.active) {
+        return;
+    }
+
     // Guard: Do not wipe or re-render if user is currently typing in an input or dragging a slider
     if (document.activeElement && (
         document.activeElement.classList.contains('param-text-input') ||
@@ -1189,52 +1194,31 @@ async function captureViewport() {
 // ==========================================================================
 
 const DEFAULT_WORKSPACE_CONFIG = {
-    version: "1.5.1",
+    version: "2.2.0",
     activeModule: "build",
     lastActiveWidgets: {
-        "build": "cad",
-        "notes": "notepad",
-        "buttons": "macros",
-        "system": "status"
+        "build": "blueprint",
+        "system": "assistant"
     },
     modules: [
         {
             id: "build",
             name: "BUILD",
             icon: "📐",
-            widgets: ["cad", "blueprint", "calc", "viewport", "cam"]
-        },
-        {
-            id: "notes",
-            name: "NOTES",
-            icon: "📝",
-            widgets: ["notepad"]
-        },
-        {
-            id: "buttons",
-            name: "BUTTONS",
-            icon: "🎛️",
-            widgets: ["macros", "deckinput", "media", "clipboard"]
+            widgets: ["blueprint", "cam", "cad", "calc"]
         },
         {
             id: "system",
             name: "SYSTEM",
             icon: "⚙️",
-            widgets: ["status", "assistant", "settings", "configure"]
+            widgets: ["assistant", "settings", "configure"]
         }
     ],
     widgetRegistry: {
-        "cad": { name: "CAD", icon: "📐", stageId: "stage-cad" },
         "blueprint": { name: "BLUEPRINT", icon: "📋", stageId: "stage-blueprint" },
-        "calc": { name: "CALC", icon: "🧮", stageId: "stage-calc" },
-        "viewport": { name: "3D VIEW", icon: "📸", stageId: "stage-viewport" },
         "cam": { name: "DESK CAM", icon: "📹", stageId: "stage-camera" },
-        "notepad": { name: "NOTEPAD", icon: "📝", stageId: "stage-notepad" },
-        "macros": { name: "MACRO KEYPAD", icon: "⌨️", stageId: "stage-macros" },
-        "deckinput": { name: "KEY & TRACK", icon: "⌨️", stageId: "stage-deckinput" },
-        "media": { name: "MEDIA", icon: "🎵", stageId: "stage-media" },
-        "clipboard": { name: "CLIP", icon: "📋", stageId: "stage-clipboard" },
-        "status": { name: "STATUS", icon: "📊", stageId: "stage-status" },
+        "cad": { name: "CAD", icon: "📐", stageId: "stage-cad" },
+        "calc": { name: "CALC", icon: "🧮", stageId: "stage-calc" },
         "assistant": { name: "ASSISTANT", icon: "🤖", stageId: "stage-assistant" },
         "settings": { name: "SETTINGS", icon: "⚙️", stageId: "stage-settings" },
         "configure": { name: "CONFIGURE", icon: "🧩", stageId: "stage-configure" }
@@ -1248,32 +1232,16 @@ function loadWorkspaceConfig() {
         const stored = localStorage.getItem('bude_workspace_config');
         if (stored) {
             const parsed = JSON.parse(stored);
-            if (parsed && (parsed.version === "1.3.5" || parsed.version === "1.3.6" || parsed.version === "1.4.0" || parsed.version === "1.4.2" || parsed.version === "1.5.0" || parsed.version === "1.5.1") && parsed.modules && parsed.modules[0].widgets.includes("cam")) {
+            if (parsed && parsed.version === "2.2.0" && parsed.modules && parsed.modules[0].widgets.includes("blueprint")) {
                 workspaceConfig = parsed;
-                workspaceConfig.version = "1.5.1";
                 workspaceConfig.widgetRegistry = { ...DEFAULT_WORKSPACE_CONFIG.widgetRegistry, ...(workspaceConfig.widgetRegistry || {}) };
-                let migrated = false;
-                // Ensure deckinput is included in buttons module
-                const btnMod = workspaceConfig.modules.find(m => m.id === 'buttons');
-                if (btnMod && !btnMod.widgets.includes('deckinput')) {
-                    btnMod.widgets.splice(1, 0, 'deckinput');
-                    migrated = true;
-                }
-                // Ensure blueprint is included in build module
-                const buildMod = workspaceConfig.modules.find(m => m.id === 'build');
-                if (buildMod && !buildMod.widgets.includes('blueprint')) {
-                    buildMod.widgets.splice(1, 0, 'blueprint');
-                    migrated = true;
-                }
-                if (migrated) {
-                    saveWorkspaceConfig();
-                }
                 return;
             }
         }
     } catch (e) {
         console.warn("[WORKSPACE] Failed to parse stored workspace config:", e);
     }
+    // Clean migration to v2.2.0 (Removed 3D View widget, Notepad, and Gemini API config)
     workspaceConfig = JSON.parse(JSON.stringify(DEFAULT_WORKSPACE_CONFIG));
     saveWorkspaceConfig();
 }
@@ -1390,6 +1358,10 @@ function switchDockApp(appName) {
 }
 
 function activateWidgetStage(widgetId, moduleName) {
+    // Auto-disarm native Caliper Receiver when leaving an active Caliper Mode stage
+    if (typeof syncCaliperReceiverForStage === 'function') {
+        syncCaliperReceiverForStage(widgetId);
+    }
     // 1. Hide all stages and activate target
     document.querySelectorAll('.stage-view').forEach(view => view.classList.remove('active'));
     const meta = workspaceConfig?.widgetRegistry[widgetId] || { name: widgetId.toUpperCase() };
@@ -1606,15 +1578,7 @@ async function loadSettingsIntoStage() {
 
 function copyLanUrl() {
     const targetUrl = currentLanUrl || window.location.origin;
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(targetUrl).then(() => {
-            showNotification(`LAN URL COPIED: ${targetUrl}`);
-        }).catch(() => {
-            prompt("Copy this LAN URL for your laptop/tablet:", targetUrl);
-        });
-    } else {
-        prompt("Copy this LAN URL for your laptop/tablet:", targetUrl);
-    }
+    copyToWindowsClipboard(targetUrl, `LAN URL COPIED: ${targetUrl}`);
 }
 
 function populateStageVoiceSelect() {
@@ -1636,13 +1600,17 @@ function populateStageVoiceSelect() {
 }
 
 async function saveSettingsFromStage() {
-    const key = document.getElementById('stage-cfg-gemini-key').value.trim();
-    const model = document.getElementById('stage-cfg-model-select').value;
-    const loc = document.getElementById('stage-cfg-location').value.trim();
+    const keyEl = document.getElementById('stage-cfg-gemini-key');
+    const modelEl = document.getElementById('stage-cfg-model-select');
+    const locEl = document.getElementById('stage-cfg-location');
+    const key = keyEl ? keyEl.value.trim() : "";
+    const model = modelEl ? modelEl.value : "";
+    const loc = locEl ? locEl.value.trim() : "";
     const fHost = (document.getElementById('stage-cfg-fusion-host') || {}).value || "";
     const fPort = (document.getElementById('stage-cfg-fusion-port') || {}).value || "";
 
-    const payload = { model: model, location: loc };
+    const payload = { location: loc };
+    if (model) payload.model = model;
     if (key) payload.gemini_api_key = key;
     if (fHost.trim()) payload.fusion_host = fHost.trim();
     if (fPort.trim()) payload.fusion_port = fPort.trim();
@@ -1653,11 +1621,8 @@ async function saveSettingsFromStage() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        const data = await res.json();
-        showNotification(data.has_key ? "GEMINI BRAIN CONNECTED SUCCESSFULLY!" : "SETTINGS SAVED");
-        if (data.has_key) {
-            speakVerbalResponse("Gemini AI brain online and connected. Ready for your workshop instructions.");
-        }
+        await res.json();
+        showNotification("💾 WORKSHOP SETTINGS SAVED!");
     } catch (e) {
         showNotification("FAILED TO SAVE SETTINGS");
     }
@@ -1758,23 +1723,65 @@ function openAntigravity() {
     window.open('https://antigravity.google.com', '_blank');
 }
 
+async function copyToWindowsClipboard(text, successMsg = "📋 COPIED TO WINDOWS CLIPBOARD") {
+    let copied = false;
+    // 1. Primary: Native Windows Clipboard via Bud-E Backend (works inside iCUE iframes!)
+    try {
+        const res = await fetch(`${API_BASE}/clipboard/copy`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: text })
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (data.status === 'ok') copied = true;
+        }
+    } catch (e) {
+        console.warn("[CLIPBOARD] Native backend copy failed, trying browser API:", e);
+    }
+
+    // 2. Fallback: Browser Clipboard API (when not blocked by iframe permissions policy)
+    if (!copied) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+                copied = true;
+            }
+        } catch (e) {
+            console.warn("[CLIPBOARD] Browser clipboard blocked:", e);
+        }
+    }
+
+    if (copied) {
+        showNotification(successMsg);
+    } else {
+        showNotification("CLIPBOARD ERROR: Could not write to clipboard");
+    }
+    return copied;
+}
+
+async function enableEdgeTyping() {
+    showNotification("⌨️ UNLOCKING KEYBOARD FOR XENEON EDGE...");
+    try {
+        const res = await fetch(`${API_BASE}/edge/focus-typing`, { method: 'POST' });
+        const data = await res.json();
+        if (data.status === 'ok') {
+            showNotification("⌨️ KEYBOARD READY ON EDGE! Click Antigravity & type (auto-locks when you click main screen)");
+        } else {
+            showNotification(`EDGE TYPING ERROR: ${data.error || 'Unknown error'}`);
+        }
+    } catch (e) {
+        console.error("[EDGE-TYPE] Failed to unlock typing:", e);
+        showNotification(`EDGE TYPING ERROR: ${e.message}`);
+    }
+}
+
 async function copyHandoffInstructions() {
     console.log("[BUD-E HUD] Copying Bud-E handoff instructions to clipboard...");
-    try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(BUD_E_HANDOFF_INSTRUCTIONS);
-        } else {
-            await fetch(`${API_BASE}/clipboard`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: BUD_E_HANDOFF_INSTRUCTIONS })
-            });
-        }
-        showNotification("📋 COPIED HANDOFF INSTRUCTIONS! Paste into new Antigravity session");
-    } catch (e) {
-        console.error("[BUD-E HUD] Failed to copy handoff instructions:", e);
-        showNotification(`CLIPBOARD ERROR: ${e.message}`);
-    }
+    await copyToWindowsClipboard(
+        BUD_E_HANDOFF_INSTRUCTIONS,
+        "📋 COPIED HANDOFF INSTRUCTIONS! Paste into Antigravity (Ctrl+V)"
+    );
 }
 
 async function refreshViewportView() {
@@ -1924,12 +1931,20 @@ function pasteLastClipboardToNotes() {
 function calcConvert(fromUnit, toUnit) {
     const val = parseFloat(calcCurrent) || 0;
     let res = val;
+    // Length conversions
     if (fromUnit === 'mm' && toUnit === 'in') res = val / 25.4;
     else if (fromUnit === 'in' && toUnit === 'mm') res = val * 25.4;
     else if (fromUnit === 'cm' && toUnit === 'in') res = val / 2.54;
     else if (fromUnit === 'in' && toUnit === 'cm') res = val * 2.54;
     else if (fromUnit === 'mm' && toUnit === 'cm') res = val / 10.0;
     else if (fromUnit === 'cm' && toUnit === 'mm') res = val * 10.0;
+    // Weight conversions
+    else if (fromUnit === 'g' && toUnit === 'oz') res = val / 28.349523125;
+    else if (fromUnit === 'oz' && toUnit === 'g') res = val * 28.349523125;
+    else if (fromUnit === 'g' && toUnit === 'lb') res = val / 453.59237;
+    else if (fromUnit === 'lb' && toUnit === 'g') res = val * 453.59237;
+    else if (fromUnit === 'kg' && toUnit === 'lb') res = val * 2.2046226218;
+    else if (fromUnit === 'lb' && toUnit === 'kg') res = val / 2.2046226218;
 
     calcCurrent = String(Math.round(res * 1000) / 1000);
     calcPrev = `${val} ${fromUnit} →`;
@@ -2123,11 +2138,12 @@ async function openSettingsModal() {
     try {
         const res = await fetch(`${API_BASE}/config`);
         const data = await res.json();
-        if (data.masked_key) {
-            document.getElementById('cfg-gemini-key').placeholder = `Current Key: ${data.masked_key}`;
-        }
-        if (data.model) document.getElementById('cfg-model-select').value = data.model;
-        if (data.location) document.getElementById('cfg-location').value = data.location;
+        const keyEl = document.getElementById('cfg-gemini-key');
+        const modelEl = document.getElementById('cfg-model-select');
+        const locEl = document.getElementById('cfg-location');
+        if (keyEl && data.masked_key) keyEl.placeholder = `Current Key: ${data.masked_key}`;
+        if (modelEl && data.model) modelEl.value = data.model;
+        if (locEl && data.location) locEl.value = data.location;
         const fHost = document.getElementById('cfg-fusion-host');
         const fPort = document.getElementById('cfg-fusion-port');
         if (fHost && data.fusion_host) fHost.value = data.fusion_host;
@@ -2143,9 +2159,12 @@ function closeSettingsModal() {
 }
 
 async function saveSettings() {
-    const key = document.getElementById('cfg-gemini-key').value.trim();
-    const model = document.getElementById('cfg-model-select').value;
-    const loc = document.getElementById('cfg-location').value.trim();
+    const keyEl = document.getElementById('cfg-gemini-key');
+    const modelEl = document.getElementById('cfg-model-select');
+    const locEl = document.getElementById('cfg-location');
+    const key = keyEl ? keyEl.value.trim() : "";
+    const model = modelEl ? modelEl.value : "";
+    const loc = locEl ? locEl.value.trim() : "";
     const fHost = (document.getElementById('cfg-fusion-host') || {}).value || "";
     const fPort = (document.getElementById('cfg-fusion-port') || {}).value || "";
 
@@ -2184,11 +2203,12 @@ function toggleOrientation() {
 
 function restoreOrientation() {
     const saved = localStorage.getItem('bud_e_orientation');
-    if (saved === 'portrait') {
+    const isVertical = window.innerHeight > window.innerWidth;
+    if (isVertical || saved === 'portrait') {
         const container = document.querySelector('.deck-container');
         if (container) container.classList.add('portrait-mode');
         const btn = document.getElementById('orient-toggle-btn');
-        if (btn) btn.innerText = "💻 WIDE DOCK";
+        if (btn) btn.innerText = "💻 WIDE";
     }
 }
 
@@ -2234,7 +2254,12 @@ function initStylusCanvas() {
         lastY = y;
     });
 
-    const stopDraw = () => { isDrawing = false; };
+    const stopDraw = () => {
+        if (isDrawing) {
+            isDrawing = false;
+            syncBudeNotepadToServer(false);
+        }
+    };
     canvas.addEventListener('pointerup', stopDraw);
     canvas.addEventListener('pointercancel', stopDraw);
 }
@@ -2242,8 +2267,21 @@ function initStylusCanvas() {
 function resizeStylusCanvas() {
     const canvas = document.getElementById('stylus-canvas');
     if (!canvas || !canvas.parentElement) return;
-    canvas.width = canvas.parentElement.clientWidth || 300;
-    canvas.height = canvas.parentElement.clientHeight || 280;
+    const newW = canvas.parentElement.clientWidth || 300;
+    const newH = canvas.parentElement.clientHeight || 280;
+    if (canvas.width === newW && canvas.height === newH) return;
+    let snapshot = null;
+    if (canvas.width > 0 && canvas.height > 0) {
+        snapshot = document.createElement('canvas');
+        snapshot.width = canvas.width;
+        snapshot.height = canvas.height;
+        snapshot.getContext('2d').drawImage(canvas, 0, 0);
+    }
+    canvas.width = newW;
+    canvas.height = newH;
+    if (snapshot && stylusCtx) {
+        stylusCtx.drawImage(snapshot, 0, 0);
+    }
 }
 
 function clearNotepad() {
@@ -2252,6 +2290,40 @@ function clearNotepad() {
         stylusCtx.clearRect(0, 0, canvas.width, canvas.height);
         showNotification("STYLUS DRAFTING PAD CLEARED");
     }
+    fetch(`${API_BASE}/notepad/clear`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+}
+
+async function syncBudeNotepadToServer(notify = true) {
+    const canvas = document.getElementById('stylus-canvas');
+    const textarea = document.getElementById('notepad-textarea');
+    const payload = { source: 'bude_notepad' };
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+        const off = document.createElement('canvas');
+        off.width = canvas.width;
+        off.height = canvas.height;
+        const octx = off.getContext('2d');
+        octx.fillStyle = '#020612';
+        octx.fillRect(0, 0, off.width, off.height);
+        octx.drawImage(canvas, 0, 0);
+        payload.image = off.toDataURL('image/png');
+    }
+    if (textarea) payload.text = textarea.value || '';
+    try {
+        const res = await fetch(`${API_BASE}/notepad/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (notify) {
+            showNotification(res.ok ? "NOTEPAD SYNCED TO ANTIGRAVITY" : "NOTEPAD SYNC FAILED");
+        }
+    } catch (e) {
+        if (notify) showNotification("NOTEPAD SYNC ERROR");
+    }
+}
+
+async function sendNotepadToAntigravity() {
+    await syncBudeNotepadToServer(true);
 }
 
 function sendSketchToBudE() {
@@ -2499,33 +2571,168 @@ let cropDragStartX = 0;
 let cropDragStartY = 0;
 let cropBoxStart = null;
 
+// Native Backend Camera Bridge State (Bypasses iCUE iFrame getUserMedia permission block)
+let useBackendCameraBridge = false;
+let backendCamLoopActive = false;
+let backendCamToken = 0;
+
+function stopBackendCamLoop(releaseHardware = false) {
+    backendCamLoopActive = false;
+    backendCamToken++;
+    if (releaseHardware && useBackendCameraBridge) {
+        fetch(`${API_BASE}/camera/stop`).catch(() => {});
+    }
+}
+
+function drawSourceFrameWithPTZ(sourceEl, vW, vH) {
+    deskCamDisplayCanvas = document.getElementById('desk-cam-display-canvas');
+    if (!deskCamDisplayCanvas || !vW || !vH) return;
+    if (!deskCamDisplayCtx) deskCamDisplayCtx = deskCamDisplayCanvas.getContext('2d');
+
+    const isSwapped = (deskCamRotation === 90 || deskCamRotation === 270);
+    const targetW = isSwapped ? vH : vW;
+    const targetH = isSwapped ? vW : vH;
+
+    if (deskCamDisplayCanvas.width !== targetW || deskCamDisplayCanvas.height !== targetH) {
+        deskCamDisplayCanvas.width = targetW;
+        deskCamDisplayCanvas.height = targetH;
+    }
+
+    const cropW = vW / liveCamZoom;
+    const cropH = vH / liveCamZoom;
+    const maxOffsetX = vW - cropW;
+    const maxOffsetY = vH - cropH;
+    const srcX = Math.max(0, Math.min(maxOffsetX, maxOffsetX * liveCamPanX));
+    const srcY = Math.max(0, Math.min(maxOffsetY, maxOffsetY * liveCamPanY));
+
+    deskCamDisplayCtx.save();
+    deskCamDisplayCtx.translate(targetW / 2, targetH / 2);
+    deskCamDisplayCtx.rotate((deskCamRotation * Math.PI) / 180);
+    if (isDeskCamMirrored) {
+        deskCamDisplayCtx.scale(-1, 1);
+    }
+    deskCamDisplayCtx.drawImage(sourceEl, srcX, srcY, cropW, cropH, -vW / 2, -vH / 2, vW, vH);
+    deskCamDisplayCtx.restore();
+}
+
+async function startBackendCamLoop() {
+    stopBackendCamLoop(false);
+    backendCamLoopActive = true;
+    const myToken = backendCamToken;
+    const warningEl = document.getElementById('cam-black-warning');
+    const statusPill = document.getElementById('cam-stream-status');
+    if (statusPill) {
+        statusPill.innerText = "CONNECTING TO OVERHEAD CAMERA...";
+        statusPill.style.borderColor = "var(--border-cyan)";
+        statusPill.style.color = "var(--border-cyan)";
+    }
+
+    while (backendCamLoopActive && myToken === backendCamToken) {
+        const camStage = document.getElementById('stage-camera');
+        const feedContainer = document.getElementById('cam-feed-container');
+        if (!camStage || !camStage.classList.contains('active') || !feedContainer || feedContainer.style.display === 'none') {
+            backendCamLoopActive = false;
+            fetch(`${API_BASE}/camera/stop`).catch(() => {});
+            break;
+        }
+
+        try {
+            const devObj = availableVideoDevices[activeVideoDeviceIndex];
+            const camIdx = devObj ? devObj.backendIndex : 0;
+            const res = await fetch(`${API_BASE}/camera/frame?idx=${camIdx}&t=${Date.now()}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            if (!backendCamLoopActive || myToken !== backendCamToken) break;
+
+            const bitmap = await createImageBitmap(blob);
+            drawSourceFrameWithPTZ(bitmap, bitmap.width, bitmap.height);
+            bitmap.close();
+
+            const now = performance.now();
+            if (now - lastBlackFrameCheckTime > 900) {
+                lastBlackFrameCheckTime = now;
+                checkBlackFrameAndAlert(deskCamDisplayCtx, deskCamDisplayCanvas.width, deskCamDisplayCanvas.height, warningEl, statusPill);
+            }
+        } catch (err) {
+            if (statusPill && backendCamLoopActive) {
+                statusPill.innerText = `⚠️ CAMERA STANDBY (${err.message}) — TAP RESTART`;
+                statusPill.style.borderColor = "#FF9900";
+                statusPill.style.color = "#FFB300";
+            }
+            await new Promise(r => setTimeout(r, 800));
+            continue;
+        }
+        await new Promise(r => setTimeout(r, 45));
+    }
+}
+
+async function initBackendCameraDevices() {
+    try {
+        const res = await fetch(`${API_BASE}/camera/devices`);
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data.status === 'ok' && Array.isArray(data.devices) && data.devices.length > 0) {
+            useBackendCameraBridge = true;
+            availableVideoDevices = data.devices.map(d => ({
+                deviceId: String(d.index),
+                backendIndex: d.index,
+                label: d.name
+            }));
+
+            const select = document.getElementById('desk-cam-device-select');
+            if (select) {
+                select.innerHTML = '';
+                availableVideoDevices.forEach((dev, idx) => {
+                    const opt = document.createElement('option');
+                    opt.value = dev.deviceId;
+                    opt.innerText = `${idx + 1}: ${dev.label}`;
+                    select.appendChild(opt);
+                });
+            }
+
+            // Prefer NexiGo / HD Webcam / USB overhead camera
+            const prefIdx = availableVideoDevices.findIndex(d => {
+                const l = (d.label || "").toLowerCase();
+                return l.includes('nexigo') || l.includes('hd webcam') || l.includes('usb') || l.includes('overhead');
+            });
+            activeVideoDeviceIndex = prefIdx !== -1 ? prefIdx : 0;
+            if (select) select.selectedIndex = activeVideoDeviceIndex;
+            console.log("[DESK CAM] Using Native Windows Camera Bridge:", availableVideoDevices);
+            return true;
+        }
+    } catch (e) {
+        console.warn("[DESK CAM] Native backend camera bridge unavailable, falling back to browser mediaDevices:", e);
+    }
+    useBackendCameraBridge = false;
+    return false;
+}
+
 async function initDeskCam() {
     deskCamVideo = document.getElementById('desk-cam-video');
     deskCamDisplayCanvas = document.getElementById('desk-cam-display-canvas');
     deskCamCalibCanvas = document.getElementById('cam-calibration-canvas');
-    if (!deskCamVideo || !deskCamCalibCanvas) return;
+    if (!deskCamDisplayCanvas) return;
 
-    if (deskCamDisplayCanvas) {
-        deskCamDisplayCtx = deskCamDisplayCanvas.getContext('2d');
+    deskCamDisplayCtx = deskCamDisplayCanvas.getContext('2d');
+    if (deskCamCalibCanvas) {
+        deskCamCalibCtx = deskCamCalibCanvas.getContext('2d');
     }
-    deskCamCalibCtx = deskCamCalibCanvas.getContext('2d');
-
-    // Load saved calibration points if any
-    try {
-        const saved = localStorage.getItem('bude_cam_calib_pts');
-        if (saved) calibCorners = JSON.parse(saved);
-    } catch(e) {}
 
     const mirrorBtn = document.getElementById('btn-mirror-cam');
     if (mirrorBtn) mirrorBtn.classList.toggle('active', isDeskCamMirrored);
     updateRotateButtonLabel();
 
-    // Setup interactive overlay listeners once
-    setupCalibrationInteraction();
     setupCropInteraction();
     setupMarkupInteraction();
 
-    // Tap feed container to ensure video plays if browser autoplay was delayed
+    // Primary: Native Windows Backend Camera Bridge (works inside Corsair iCUE iframe!)
+    const bridgeReady = await initBackendCameraDevices();
+    if (bridgeReady) {
+        startBackendCamLoop();
+        return;
+    }
+
+    // Fallback: Standard browser getUserMedia (for standalone Chrome/Edge outside iCUE)
     const feedContainer = document.getElementById('cam-feed-container');
     if (feedContainer) {
         feedContainer.onclick = () => {
@@ -2535,16 +2742,8 @@ async function initDeskCam() {
         };
     }
 
-    window.removeEventListener('resize', resizeCalibrationCanvas);
-    window.addEventListener('resize', resizeCalibrationCanvas);
-
-    // Step 1: Start stream first (triggers browser permission dialog if needed)
     await startDeskCamStream();
-
-    // Step 2: Now that permission is granted, enumerate actual device labels and IDs
     await populateCameraDevices();
-
-    // Step 3: Begin live render loop to display canvas
     startLiveRenderLoop();
 }
 
@@ -2782,7 +2981,7 @@ function checkBlackFrameAndAlert(ctx, width, height, warningEl, statusPill) {
             // Optical light verified
             if (warningEl) warningEl.style.display = "none";
             if (statusPill) {
-                statusPill.innerText = `LIVE // ${devName.toUpperCase()} // ${width}x${height} // 1" GRID READY`;
+                statusPill.innerText = `LIVE // ${devName.toUpperCase()} // ${width}×${height}`;
                 statusPill.style.borderColor = "var(--accent-green)";
                 statusPill.style.color = "var(--accent-green)";
             }
@@ -2805,7 +3004,11 @@ async function cycleNextCamera() {
     if (select) select.value = nextDev.deviceId;
 
     showNotification(`CAM [${activeVideoDeviceIndex + 1}/${availableVideoDevices.length}]: ${nextDev.label || `CAM ${activeVideoDeviceIndex + 1}`}`);
-    await startDeskCamStream(nextDev.deviceId);
+    if (useBackendCameraBridge) {
+        startBackendCamLoop();
+    } else {
+        await startDeskCamStream(nextDev.deviceId);
+    }
 }
 
 function switchDeskCamera(deviceId) {
@@ -2813,7 +3016,11 @@ function switchDeskCamera(deviceId) {
         const idx = availableVideoDevices.findIndex(d => d.deviceId === deviceId);
         if (idx !== -1) activeVideoDeviceIndex = idx;
     }
-    startDeskCamStream(deviceId);
+    if (useBackendCameraBridge) {
+        startBackendCamLoop();
+    } else {
+        startDeskCamStream(deviceId);
+    }
 }
 
 function resizeCalibrationCanvas() {
@@ -3711,17 +3918,14 @@ function clearMarkup() {
     if (originalUncroppedCanvas && rectCanvas && (rectCanvas.width !== originalUncroppedCanvas.width || rectCanvas.height !== originalUncroppedCanvas.height)) {
         rectCanvas.width = originalUncroppedCanvas.width;
         rectCanvas.height = originalUncroppedCanvas.height;
-        const rCtx = rectCanvas.getContext('2d');
-        rCtx.drawImage(originalUncroppedCanvas, 0, 0);
+        rectCanvas.getContext('2d').drawImage(originalUncroppedCanvas, 0, 0);
         initMarkupCanvas(rectCanvas.width, rectCanvas.height);
         initCropBox(rectCanvas.width, rectCanvas.height);
-        initSketchCanvas(rectCanvas.width, rectCanvas.height);
-        extractLineArtSketchFromCanvas(rectCanvas);
-        showNotification("MARKUP CLEARED // FULL 1:1 PAPER VIEW RESTORED");
+        saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
+        showNotification("MARKUP CLEARED // ORIGINAL PHOTO RESTORED");
         return;
     }
-    renderSketchOverlay();
-    showNotification("MARKUP CLEARED");
+    showNotification("ANNOTATIONS CLEARED");
 }
 
 // Crop Box Tool
@@ -3764,9 +3968,7 @@ function updateCropBoxDOM() {
 
     const dimTag = document.getElementById('crop-dim-tag');
     if (dimTag) {
-        const inW = (cropBox.w / RECTIFIED_PPI).toFixed(2);
-        const inH = (cropBox.h / RECTIFIED_PPI).toFixed(2);
-        dimTag.innerText = `${inW}" × ${inH}"`;
+        dimTag.innerText = `${Math.round(cropBox.w)} × ${Math.round(cropBox.h)} px`;
     }
 }
 
@@ -3835,27 +4037,172 @@ function applyCrop() {
     }
 
     const croppedCanvas = document.createElement('canvas');
-    croppedCanvas.width = cropBox.w;
-    croppedCanvas.height = cropBox.h;
+    croppedCanvas.width = Math.max(1, Math.round(cropBox.w));
+    croppedCanvas.height = Math.max(1, Math.round(cropBox.h));
     const cCtx = croppedCanvas.getContext('2d');
-    cCtx.drawImage(rectCanvas, cropBox.x, cropBox.y, cropBox.w, cropBox.h, 0, 0, cropBox.w, cropBox.h);
+    cCtx.drawImage(rectCanvas, cropBox.x, cropBox.y, cropBox.w, cropBox.h, 0, 0, croppedCanvas.width, croppedCanvas.height);
 
     if (markupCanvas) {
-        cCtx.drawImage(markupCanvas, cropBox.x, cropBox.y, cropBox.w, cropBox.h, 0, 0, cropBox.w, cropBox.h);
+        cCtx.drawImage(markupCanvas, cropBox.x, cropBox.y, cropBox.w, cropBox.h, 0, 0, croppedCanvas.width, croppedCanvas.height);
     }
 
-    rectCanvas.width = cropBox.w;
-    rectCanvas.height = cropBox.h;
-    const rCtx = rectCanvas.getContext('2d');
-    rCtx.drawImage(croppedCanvas, 0, 0);
+    rectCanvas.width = croppedCanvas.width;
+    rectCanvas.height = croppedCanvas.height;
+    rectCanvas.getContext('2d').drawImage(croppedCanvas, 0, 0);
 
-    initMarkupCanvas(cropBox.w, cropBox.h);
-    toggleCropMode();
-    initCropBox(cropBox.w, cropBox.h);
-    initSketchCanvas(cropBox.w, cropBox.h);
+    initMarkupCanvas(rectCanvas.width, rectCanvas.height);
+    if (isCropMode) toggleCropMode();
+    initCropBox(rectCanvas.width, rectCanvas.height);
     saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
-    extractLineArtSketchFromCanvas(rectCanvas);
-    showNotification(`CROPPED & RE-EXTRACTED // TIP: Click 'CLEAR MARKUP' to undo crop`);
+    showNotification(`CROPPED [${multiViewSession.activeFace.toUpperCase()}] VIEW`);
+}
+
+function showDeskCamReviewCanvas(imgOrCanvas) {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!rectCanvas) return;
+
+    const w = imgOrCanvas.naturalWidth || imgOrCanvas.videoWidth || imgOrCanvas.width;
+    const h = imgOrCanvas.naturalHeight || imgOrCanvas.videoHeight || imgOrCanvas.height;
+    if (!w || !h) return;
+
+    rectCanvas.width = w;
+    rectCanvas.height = h;
+    const ctx = rectCanvas.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(imgOrCanvas, 0, 0, w, h);
+    originalUncroppedCanvas = null;
+
+    document.getElementById('cam-feed-container').style.display = 'none';
+    document.getElementById('cam-markup-container').style.display = 'flex';
+    document.getElementById('cam-live-controls').style.display = 'none';
+    document.getElementById('cam-markup-controls').style.display = 'flex';
+    const returnLiveHeaderBtn = document.getElementById('btn-cam-return-live');
+    if (returnLiveHeaderBtn) returnLiveHeaderBtn.style.display = 'inline-flex';
+
+    initMarkupCanvas(w, h);
+    initCropBox(w, h);
+    saveMultiViewFaceFromCanvas(multiViewSession.activeFace, rectCanvas);
+}
+
+function captureDeskCamRaw() {
+    const sourceEl = (deskCamDisplayCanvas && deskCamDisplayCanvas.width > 0) ? deskCamDisplayCanvas : deskCamVideo;
+    const srcW = sourceEl ? (sourceEl.videoWidth || sourceEl.width || 0) : 0;
+    const srcH = sourceEl ? (sourceEl.videoHeight || sourceEl.height || 0) : 0;
+    if (!sourceEl || srcW === 0 || srcH === 0) {
+        showNotification("CAMERA NOT READY — TAP RESTART OR UPLOAD PHOTO");
+        return;
+    }
+
+    stopBackendCamLoop(true);
+    if (liveRenderAnimId) {
+        cancelAnimationFrame(liveRenderAnimId);
+        liveRenderAnimId = null;
+    }
+
+    showDeskCamReviewCanvas(sourceEl);
+    showNotification(`📸 CAPTURED [${multiViewSession.activeFace.toUpperCase()}] VIEW — ANNOTATE OR SEND TO ANTIGRAVITY`);
+}
+
+function triggerDeskCamUpload() {
+    const input = document.getElementById('desk-cam-upload-input');
+    if (input) {
+        input.value = '';
+        input.click();
+    }
+}
+
+function handleDeskCamPhotoUpload(event) {
+    const file = event && event.target && event.target.files ? event.target.files[0] : null;
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+            if (liveRenderAnimId) {
+                cancelAnimationFrame(liveRenderAnimId);
+                liveRenderAnimId = null;
+            }
+            showDeskCamReviewCanvas(img);
+            showNotification(`📂 LOADED PHOTO INTO [${multiViewSession.activeFace.toUpperCase()}] VIEW`);
+        };
+        img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+async function sendDeskCamToAntigravity() {
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (!rectCanvas || rectCanvas.width === 0) {
+        showNotification("CAPTURE OR UPLOAD A PHOTO FIRST");
+        return;
+    }
+
+    showNotification("🚀 SAVING PHOTO(S) & SYNCING TO ANTIGRAVITY...");
+
+    // 1. Composite base photo + annotations for the currently visible face
+    const compositeCanvas = document.createElement('canvas');
+    compositeCanvas.width = rectCanvas.width;
+    compositeCanvas.height = rectCanvas.height;
+    const compCtx = compositeCanvas.getContext('2d');
+    compCtx.drawImage(rectCanvas, 0, 0);
+    if (markupCanvas && markupCanvas.width > 0) {
+        compCtx.drawImage(markupCanvas, 0, 0, compositeCanvas.width, compositeCanvas.height);
+    }
+
+    // Update active face in multiViewSession with the annotated composite
+    const activeFace = multiViewSession.activeFace || 'top';
+    const dataUrl = compositeCanvas.toDataURL('image/png');
+    multiViewSession.views[activeFace] = {
+        dataUrl: dataUrl,
+        width: compositeCanvas.width,
+        height: compositeCanvas.height,
+        timestamp: Date.now()
+    };
+
+    const badge = document.getElementById(`mview-badge-${activeFace}`);
+    const tab = document.getElementById(`tab-mview-${activeFace}`);
+    if (badge) badge.innerText = "✓ OK";
+    if (tab) tab.classList.add('captured');
+    updateMultiViewCountBadge();
+
+    // 2. Sync all assigned multi-view photos + desk_vision_latest.png to backend (updates hud_state.json)
+    await syncMultiViewSessionToBackend();
+    try {
+        await fetch(`${API_BASE}/vision/capture`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: dataUrl })
+        });
+    } catch (e) {
+        console.warn("[VISION] Capture sync error:", e);
+    }
+
+    // 3. Copy clean, calibration-free prompt to Windows clipboard for main-screen Antigravity
+    const capturedFaces = Object.entries(multiViewSession.views)
+        .filter(([, v]) => v && v.dataUrl)
+        .map(([k]) => k.toUpperCase());
+    const faceList = capturedFaces.length ? capturedFaces.join(', ') : activeFace.toUpperCase();
+    const promptText = `Check my Bud-E HUD Desk Cam capture(s) [${faceList}] saved in scratch/captures/multiview/ (see scratch/hud_state.json). Scale reference: `;
+
+    await copyToWindowsClipboard(
+        promptText,
+        `🚀 SYNCED [${faceList}] TO HUD! Prompt copied — paste in Antigravity & add scale note`
+    );
+
+    // Confirm chirp
+    try {
+        const audio = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+        osc.connect(gain);
+        gain.connect(audio.destination);
+        osc.frequency.setValueAtTime(1050, audio.currentTime);
+        gain.gain.setValueAtTime(0.1, audio.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.12);
+        osc.start();
+        osc.stop(audio.currentTime + 0.12);
+    } catch (e) {}
 }
 
 function returnToLiveCam() {
@@ -3873,26 +4220,20 @@ function returnToLiveCam() {
     document.getElementById('cam-live-controls').style.display = 'flex';
     document.getElementById('cam-markup-controls').style.display = 'none';
 
-    // Hide top-bar retake button
+    // Hide top-bar live feed button
     const returnLiveHeaderBtn = document.getElementById('btn-cam-return-live');
     if (returnLiveHeaderBtn) returnLiveHeaderBtn.style.display = 'none';
 
-    // Reset copy button state
-    const copyHandoffBtn = document.getElementById('btn-copy-handoff');
-    if (copyHandoffBtn) {
-        copyHandoffBtn.classList.remove('btn-copied-state');
-        copyHandoffBtn.innerHTML = '<span class="action-icon">📋</span><span>COPY FOR ANTIGRAVITY</span>';
-        copyHandoffBtn.onclick = copyVisionHandoff;
-    }
-
     // Ensure live render loop is actively cycling frames
-    if (deskCamVideo && deskCamVideo.paused) {
-        deskCamVideo.play().catch(() => {});
+    if (useBackendCameraBridge) {
+        startBackendCamLoop();
+    } else {
+        if (deskCamVideo && deskCamVideo.paused) {
+            deskCamVideo.play().catch(() => {});
+        }
+        startLiveRenderLoop();
     }
-    startLiveRenderLoop();
-    resizeCalibrationCanvas();
-    drawCalibrationOverlay();
-    showNotification("CAMERA RESET // LIVE OVERHEAD FEED ACTIVE");
+    showNotification("LIVE OVERHEAD CAMERA ACTIVE");
 }
 
 // Vision Handoff to Antigravity
@@ -4459,6 +4800,26 @@ let multiViewSession = {
 
 function switchMultiViewFace(face) {
     if (!multiViewSession.views.hasOwnProperty(face)) return;
+
+    // Auto-save any annotations drawn on the current view before switching!
+    const prevFace = multiViewSession.activeFace;
+    const markupWrap = document.getElementById('cam-markup-container');
+    const rectCanvas = document.getElementById('cam-rectified-canvas');
+    if (prevFace && markupWrap && markupWrap.style.display !== 'none' && rectCanvas && rectCanvas.width > 0 && markupCanvas && markupCanvas.width > 0) {
+        const merged = document.createElement('canvas');
+        merged.width = rectCanvas.width;
+        merged.height = rectCanvas.height;
+        const mCtx = merged.getContext('2d');
+        mCtx.drawImage(rectCanvas, 0, 0);
+        mCtx.drawImage(markupCanvas, 0, 0, merged.width, merged.height);
+        multiViewSession.views[prevFace] = {
+            dataUrl: merged.toDataURL('image/png'),
+            width: merged.width,
+            height: merged.height,
+            timestamp: Date.now()
+        };
+    }
+
     multiViewSession.activeFace = face;
 
     // Update tab styling
@@ -4467,8 +4828,6 @@ function switchMultiViewFace(face) {
 
     const existing = multiViewSession.views[face];
     if (existing && existing.dataUrl) {
-        // Load existing capture into rectified canvas
-        const rectCanvas = document.getElementById('cam-rectified-canvas');
         if (rectCanvas) {
             const img = new Image();
             img.onload = () => {
@@ -4480,32 +4839,28 @@ function switchMultiViewFace(face) {
                 document.getElementById('cam-markup-container').style.display = 'flex';
                 document.getElementById('cam-live-controls').style.display = 'none';
                 document.getElementById('cam-markup-controls').style.display = 'flex';
+                const returnLiveHeaderBtn = document.getElementById('btn-cam-return-live');
+                if (returnLiveHeaderBtn) returnLiveHeaderBtn.style.display = 'inline-flex';
                 initMarkupCanvas(img.width, img.height);
                 initCropBox(img.width, img.height);
             };
             img.src = existing.dataUrl;
         }
-        showNotification(`VIEWING [${face.toUpperCase()}] CAPTURE`);
+        showNotification(`VIEWING [${face.toUpperCase()}] PHOTO`);
     } else {
-        // Return to live camera feed ready to snap this face
         returnToLiveCam();
-        showNotification(`READY TO CAPTURE [${face.toUpperCase()}] VIEW ON CUTTING MAT`);
+        showNotification(`READY TO CAPTURE OR UPLOAD [${face.toUpperCase()}] VIEW`);
     }
 }
 
 function saveMultiViewFaceFromCanvas(face, canvas) {
     if (!canvas || canvas.width === 0) return;
     const dataUrl = canvas.toDataURL('image/png');
-    const inW = (canvas.width / RECTIFIED_PPI).toFixed(2);
-    const inH = (canvas.height / RECTIFIED_PPI).toFixed(2);
 
     multiViewSession.views[face] = {
         dataUrl: dataUrl,
         width: canvas.width,
         height: canvas.height,
-        width_in: parseFloat(inW),
-        height_in: parseFloat(inH),
-        scale_ppi: RECTIFIED_PPI,
         timestamp: Date.now()
     };
 
@@ -4527,33 +4882,23 @@ function clearActiveFaceCapture() {
     if (tab) tab.classList.remove('captured');
     updateMultiViewCountBadge();
     returnToLiveCam();
-    syncMultiViewSessionToBackend();
-
-    if (face === 'top') {
-        currentSketchVector.parameters = {};
-        currentSketchVector.outer = [];
-        currentSketchVector.complexNotch = null;
-        clearBlueprintSession();
-    }
-    showNotification(`CLEARED [${face.toUpperCase()}] VIEW & RESET BLUEPRINT`);
+    syncMultiViewSessionToBackend(true);
+    showNotification(`CLEARED [${face.toUpperCase()}] VIEW`);
 }
 
 function updateMultiViewCountBadge() {
     const count = Object.values(multiViewSession.views).filter(v => v !== null).length;
     const badge = document.getElementById('mview-count-badge');
-    if (badge) badge.innerText = `(${count}/6 CAPTURED)`;
+    if (badge) badge.innerText = `(${count}/6 SAVED)`;
 }
 
-async function syncMultiViewSessionToBackend() {
+async function syncMultiViewSessionToBackend(syncDeletes = false) {
     try {
-        const payload = { views: {} };
+        const payload = { views: {}, sync_deletes: syncDeletes };
         for (const [face, v] of Object.entries(multiViewSession.views)) {
             if (v && v.dataUrl) {
                 payload.views[face] = {
                     image: v.dataUrl,
-                    scale_ppi: v.scale_ppi,
-                    width_in: v.width_in,
-                    height_in: v.height_in,
                     timestamp: v.timestamp
                 };
             }
@@ -4812,44 +5157,96 @@ function setBlueprintDrawMode(mode) {
     renderBlueprintSVG();
 }
 
+function formatCaliperNumber(num) {
+    const n = Number(num);
+    if (isNaN(n)) return String(num ?? '');
+    const r2 = Math.round(n * 100) / 100;
+    if (Math.abs(r2 * 10 - Math.round(r2 * 10)) < 1e-6) {
+        return r2.toFixed(1);
+    }
+    return r2.toFixed(2);
+}
+
+let _bpSyncTimer = null;
+async function syncBlueprintOverridesToServer() {
+    if (!blueprintState || !blueprintState.parameters) return;
+    try {
+        const res = await fetch(`${API_BASE}/blueprint/state`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                parameters: blueprintState.parameters,
+                features: blueprintState.features || [],
+                assembly: blueprintState.assembly || [],
+                notes: blueprintState.notes || ''
+            })
+        });
+        const data = await res.json();
+        if (data && data.status === 'ok' && data.blueprint) {
+            blueprintVersion = data.blueprint.version;
+            blueprintState.version = data.blueprint.version;
+        }
+    } catch (e) {
+        console.warn('[BLUEPRINT] Override sync failed:', e);
+    }
+}
+
+function scheduleBlueprintOverrideSync() {
+    if (_bpSyncTimer) clearTimeout(_bpSyncTimer);
+    _bpSyncTimer = setTimeout(() => {
+        syncBlueprintOverridesToServer();
+    }, 180);
+}
+
 function renderBlueprintParamTable() {
     const tbody = document.getElementById('blueprint-param-tbody');
     if (!tbody) return;
 
     if (!blueprintState.parameters || Object.keys(blueprintState.parameters).length === 0) {
         tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:rgba(255,255,255,0.4); padding:24px; font-family:monospace;">TECHNICAL DRAFTING GRID READY // PROMPT ANTIGRAVITY IN CHAT</td></tr>`;
+        if (typeof caliperModeState !== 'undefined' && caliperModeState.blueprint && caliperModeState.blueprint.active) {
+            renderCaliperMode('blueprint');
+        }
         return;
     }
 
     tbody.innerHTML = Object.entries(blueprintState.parameters).map(([key, p]) => {
-        const val = typeof p.value === 'number' ? p.value.toFixed(1) : p.value;
-        const ovr = typeof p.override === 'number' ? p.override.toFixed(1) : (p.override || val);
+        const val = typeof p.value === 'number' ? formatCaliperNumber(p.value) : p.value;
+        const rawOvr = (p.override !== undefined && p.override !== null) ? p.override : p.value;
+        const ovr = typeof rawOvr === 'number' ? formatCaliperNumber(rawOvr) : rawOvr;
         const unit = p.unit || 'mm';
         const cmt = p.comment || 'Specification';
         return `
             <tr>
-                <td style="font-weight:700; color:#00F0FF;">${key}</td>
-                <td style="color:rgba(255,255,255,0.7);">${val} ${unit}</td>
+                <td style="font-weight:700; color:#00F0FF;">${escapeHtml(key)}</td>
+                <td style="color:rgba(255,255,255,0.7);">${val} ${escapeHtml(unit)}</td>
                 <td>
-                    <input type="number" step="0.1" class="blueprint-override-input" 
+                    <input type="number" step="0.01" class="blueprint-override-input" 
                            value="${ovr}" 
                            onchange="onBlueprintParamChange('${key}', this.value)" />
-                    <span style="font-size:10px; color:rgba(255,255,255,0.5);">${unit}</span>
+                    <span style="font-size:10px; color:rgba(255,255,255,0.5);">${escapeHtml(unit)}</span>
                 </td>
-                <td style="color:#FFB300; font-size:10px;">${cmt}</td>
+                <td style="color:#FFB300; font-size:10px;">${escapeHtml(cmt)}</td>
             </tr>
         `;
     }).join('');
+
+    if (typeof caliperModeState !== 'undefined' && caliperModeState.blueprint && caliperModeState.blueprint.active) {
+        renderCaliperMode('blueprint');
+    }
 }
 
 function onBlueprintParamChange(key, val) {
     const num = parseFloat(val);
     if (!isNaN(num) && blueprintState.parameters && blueprintState.parameters[key]) {
-        blueprintState.parameters[key].override = num;
+        const rounded = Math.round(num * 100) / 100;
+        blueprintState.parameters[key].override = rounded;
         renderBlueprintSVG();
         updateBlueprint3D();
+        const unit = blueprintState.parameters[key].unit || 'mm';
         const statusEl = document.getElementById('blueprint-status-text');
-        if (statusEl) statusEl.innerText = `CALIPER OVERRIDE: ${key} = ${num.toFixed(1)}mm`;
+        if (statusEl) statusEl.innerText = `CALIPER OVERRIDE: ${key} = ${formatCaliperNumber(rounded)} ${unit}`;
+        scheduleBlueprintOverrideSync();
     }
 }
 
@@ -4861,6 +5258,7 @@ function resetParametricDefaults() {
     renderBlueprintParamTable();
     renderBlueprintSVG();
     updateBlueprint3D();
+    scheduleBlueprintOverrideSync();
     showNotification("RESET PARAMETERS TO DETECTED CONTOURS");
 }
 
@@ -4880,7 +5278,1431 @@ function addNewBlueprintParam() {
     renderBlueprintParamTable();
     renderBlueprintSVG();
     updateBlueprint3D();
+    scheduleBlueprintOverrideSync();
     showNotification(`ADDED PARAMETER: ${cleanName} = ${val}mm`);
+}
+
+function isTwoLegStandBlueprint() {
+    const p = blueprintState.parameters || {};
+    const feats = blueprintState.features || [];
+    const hasFeat = feats.some(f => f && (f.profile === 'two_leg_portrait_stand' || f.type === 'two_leg_stand'));
+    return hasFeat || (p.leg_length !== undefined && p.tilt_angle_deg !== undefined);
+}
+
+function getTwoLegStandSpec() {
+    const params = blueprintState.parameters || {};
+    const gv = (key, fallback) => {
+        const entry = params[key];
+        if (entry === undefined || entry === null) return fallback;
+        const raw = (typeof entry === 'object') ? (entry.override !== undefined ? entry.override : entry.value) : entry;
+        const n = Number(raw);
+        return isNaN(n) ? fallback : n;
+    };
+
+    const edgeLen = gv('edge_length', 372.0);
+    const edgeW = gv('edge_width', 120.0);
+    const edgeT = gv('edge_thickness', 22.0);
+    const tvH = gv('tv_clearance_h', 76.2);
+    const tiltDeg = Math.max(1.0, Math.min(45.0, gv('tilt_angle_deg', 7.5)));
+    const frontLift = Math.max(0.0, gv('front_lift', 0.0));
+    const legLen = Math.max(40.0, Math.min(edgeLen, gv('leg_length', 235.0)));
+    const legW = Math.max(10.0, gv('leg_width', 20.0));
+    const wallT = Math.max(2.0, gv('wall_thickness', 3.5));
+    const lipH = Math.max(4.0, gv('lip_height', 10.0));
+    const fitClr = Math.max(0.0, gv('fit_clearance', 0.4));
+    const sideInset = Math.max(0.0, gv('side_inset', 0.0));
+    const crossbarDepth = Math.max(0.0, gv('crossbar_depth', 0.0));
+    const rearCrossbarDepth = Math.max(0.0, gv('rear_crossbar_depth', 0.0));
+    const crossbarHeight = Math.max(0.0, gv('crossbar_height', 14.0));
+    const feats = blueprintState.features || [];
+    const standFeat = feats.find(f => f && (f.profile === 'two_leg_portrait_stand' || f.type === 'two_leg_stand')) || {};
+    const hollowBallast = standFeat.hollow_ballast !== false;
+
+    const rad = (tiltDeg * Math.PI) / 180.0;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const screenFootX = edgeLen * cosA;
+    const rearUnderH = frontLift + edgeLen * sinA;
+    const peakH = rearUnderH + edgeT * cosA;
+    const tvGap = tvH - peakH;
+
+    const legEndX = screenFootX + wallT;
+    const legStartX = Math.max(0, screenFootX - legLen);
+    const legFrontUnderH = frontLift + Math.max(0, legStartX) * Math.tan(rad);
+    // When sideInset > 0, legs tuck underneath the screen's rear grip pad (no outer side cheeks)
+    const hasSideCheeks = sideInset <= 0.01;
+    const outerSpan = hasSideCheeks ? (edgeW + 2 * fitClr + 2 * wallT) : Math.max(2 * legW + 10, edgeW - 2 * sideInset);
+    const innerSeatW = hasSideCheeks ? Math.max(4.0, legW - wallT) : legW;
+    const centerBay = Math.max(0, outerSpan - 2 * legW);
+    const rearOpenDepth = Math.max(0, (screenFootX - legStartX) - crossbarDepth - rearCrossbarDepth);
+
+    return {
+        edgeLen, edgeW, edgeT, tvH, tiltDeg, rad, cosA, sinA,
+        frontLift, legLen, legW, wallT, lipH, fitClr, sideInset, hasSideCheeks,
+        crossbarDepth, rearCrossbarDepth, crossbarHeight, hollowBallast, rearOpenDepth,
+        screenFootX, rearUnderH, peakH, tvGap,
+        legStartX, legEndX, legFrontUnderH, outerSpan, innerSeatW, centerBay
+    };
+}
+
+function renderTwoLegStandSVG(svg, mode) {
+    const s = getTwoLegStandSpec();
+    const gapOk = s.tvGap >= 1.0;
+    const gapColor = gapOk ? '#00FF88' : '#FF4D6D';
+
+    let out = `
+        <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00F0FF" />
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00FF88" />
+            </marker>
+            <marker id="arrow-orange" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#FF9900" />
+            </marker>
+        </defs>
+        <pattern id="eng-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(0, 240, 255, 0.05)" stroke-width="0.5"/>
+        </pattern>
+        <rect width="600" height="400" fill="url(#eng-grid)" />
+    `;
+
+    // Helper: Side Profile (YZ Plane) inside box (bx, by, bw, bh)
+    function drawSideView(bx, by, bw, bh, big) {
+        const padL = 34, padR = 52, padT = 30, padB = 34;
+        const maxX = s.screenFootX + 35;
+        const maxZ = Math.max(s.tvH + 22, s.peakH + 18, 95);
+        const sc = Math.min((bw - padL - padR) / maxX, (bh - padT - padB) / maxZ);
+        const ox = bx + padL;
+        const oz = by + bh - padB;
+        const px = (x) => ox + x * sc;
+        const pz = (z) => oz - z * sc;
+
+        // Desk line
+        out += `<line x1="${bx + 12}" y1="${oz}" x2="${bx + bw - 12}" y2="${oz}" stroke="#FAC800" stroke-width="2.5" />`;
+        out += `<text x="${bx + 18}" y="${oz + 14}" fill="#FAC800" font-family="monospace" font-size="${big ? 11 : 9}" font-weight="700">DESK (Z = 0)</text>`;
+
+        // TV clearance dashed line + TV silhouette at rear
+        const tvY = pz(s.tvH);
+        const tvX = px(s.screenFootX + 12);
+        out += `<line x1="${bx + 16}" y1="${tvY}" x2="${bx + bw - 14}" y2="${tvY}" stroke="${gapColor}" stroke-dasharray="6,4" stroke-width="1.2" />`;
+        out += `<rect x="${tvX}" y="${by + 16}" width="${Math.max(10, 14 * sc)}" height="${Math.max(8, tvY - (by + 16))}" fill="rgba(0,240,255,0.12)" stroke="#00F0FF" stroke-width="1.5" />`;
+        out += `<text x="${tvX + 4}" y="${by + 28}" fill="#00F0FF" font-family="monospace" font-size="${big ? 10 : 8}" font-weight="700">TV</text>`;
+        out += `<text x="${bx + 20}" y="${tvY - 4}" fill="${gapColor}" font-family="monospace" font-size="${big ? 10 : 8.5}" font-weight="700">TV BOTTOM: ${s.tvH.toFixed(1)}mm (${(s.tvH / 25.4).toFixed(2)}") // GAP: ${s.tvGap >= 0 ? '+' : ''}${s.tvGap.toFixed(1)}mm</text>`;
+
+        // Leg side profile polygon (with rear stop lip + outer cheek silhouette)
+        const x1 = s.legStartX;
+        const x2 = s.screenFootX;
+        const xBack = s.legEndX;
+        const z1 = s.legFrontUnderH;
+        const z2 = s.rearUnderH;
+        const zRearTop = Math.min(s.peakH - 2, z2 + s.lipH + 4);
+        const legPts = [
+            [x1, 0], [xBack, 0], [xBack, zRearTop], [x2, zRearTop], [x2, z2], [x1, z1]
+        ].map(([x, z]) => `${px(x).toFixed(1)},${pz(z).toFixed(1)}`).join(' ');
+        out += `<polygon points="${legPts}" fill="rgba(255, 153, 0, 0.28)" stroke="#FF9900" stroke-width="2" />`;
+
+        // Outer retention cheek silhouette along sloped top (only when legs wrap outer edges)
+        if (s.hasSideCheeks) {
+            const cheekPts = [
+                [x1, z1], [x2, z2],
+                [x2 - s.lipH * s.sinA, z2 + s.lipH * s.cosA],
+                [x1 - s.lipH * s.sinA, z1 + s.lipH * s.cosA]
+            ].map(([x, z]) => `${px(x).toFixed(1)},${pz(z).toFixed(1)}`).join(' ');
+            out += `<polygon points="${cheekPts}" fill="rgba(255, 153, 0, 0.16)" stroke="#FF9900" stroke-width="1.2" stroke-dasharray="3,2" />`;
+        }
+
+        // Hollow sand ballast chamber inside rear of leg (only when hollowBallast enabled)
+        if (s.hollowBallast) {
+            const bx1 = x1 + (x2 - x1) * 0.42;
+            const bx2 = x2 - 8;
+            if (bx2 > bx1 + 12 && z2 > 18) {
+                const bz1 = Math.max(6, (s.frontLift + bx1 * Math.tan(s.rad)) - 7);
+                const bz2 = Math.max(8, (s.frontLift + bx2 * Math.tan(s.rad)) - 7);
+                const cavPts = [
+                    [bx1, 5], [bx2, 5], [bx2, bz2], [bx1, bz1]
+                ].map(([x, z]) => `${px(x).toFixed(1)},${pz(z).toFixed(1)}`).join(' ');
+                out += `<polygon points="${cavPts}" fill="rgba(255, 196, 0, 0.08)" stroke="#FFB300" stroke-dasharray="4,3" stroke-width="1" />`;
+            }
+        }
+
+        // Front crossbar cross-section (if enabled)
+        if (s.crossbarDepth > 0 && s.crossbarHeight > 0) {
+            const cbH = Math.min(s.crossbarHeight, Math.max(6, z1 - 3));
+            out += `<rect x="${px(x1).toFixed(1)}" y="${pz(cbH).toFixed(1)}" width="${(s.crossbarDepth * sc).toFixed(1)}" height="${(cbH * sc).toFixed(1)}" fill="rgba(0, 255, 136, 0.35)" stroke="#00FF88" stroke-width="1.6" />`;
+        }
+        // Rear crossbar cross-section (if enabled — assembled around TV leg)
+        if (s.rearCrossbarDepth > 0 && s.crossbarHeight > 0) {
+            const rcbH = Math.min(s.crossbarHeight, Math.max(6, z2 - 6));
+            const rcbX = x2 - s.rearCrossbarDepth;
+            out += `<rect x="${px(rcbX).toFixed(1)}" y="${pz(rcbH).toFixed(1)}" width="${(s.rearCrossbarDepth * sc).toFixed(1)}" height="${(rcbH * sc).toFixed(1)}" fill="rgba(0, 255, 136, 0.35)" stroke="#00FF88" stroke-width="1.6" />`;
+        }
+
+        // Corsair Xeneon Edge sloped slab (Cyan)
+        const e0 = [0, s.frontLift];
+        const e1 = [s.screenFootX, s.rearUnderH];
+        const e2 = [s.screenFootX - s.edgeT * s.sinA, s.rearUnderH + s.edgeT * s.cosA];
+        const e3 = [-s.edgeT * s.sinA, s.frontLift + s.edgeT * s.cosA];
+        const edgePts = [e0, e1, e2, e3].map(([x, z]) => `${px(x).toFixed(1)},${pz(z).toFixed(1)}`).join(' ');
+        out += `<polygon points="${edgePts}" fill="rgba(0, 240, 255, 0.18)" stroke="#00F0FF" stroke-width="2" />`;
+
+        // Title & key dimensions
+        out += `<text x="${bx + bw / 2}" y="${by + 15}" fill="#00F0FF" font-family="monospace" font-size="${big ? 12 : 10}" font-weight="700" text-anchor="middle">SIDE PROFILE (YZ) — 2x SEPARATE LEGS @ ${s.tiltDeg.toFixed(1)}°</text>`;
+
+        // Leg length dimension under desk
+        const dimY = oz + 24;
+        out += `<line x1="${px(x1)}" y1="${dimY}" x2="${px(xBack)}" y2="${dimY}" stroke="#FF9900" stroke-width="1.2" marker-start="url(#arrow-orange)" marker-end="url(#arrow-orange)" />`;
+        out += `<text x="${(px(x1) + px(xBack)) / 2}" y="${dimY - 4}" fill="#FF9900" font-family="monospace" font-size="${big ? 10 : 8.5}" font-weight="700" text-anchor="middle">LEG: ${(xBack - x1).toFixed(0)}mm</text>`;
+
+        // Peak height dimension at right
+        const peakX = px(x2) + 8;
+        out += `<line x1="${peakX}" y1="${oz}" x2="${peakX}" y2="${pz(s.peakH)}" stroke="#00FF88" stroke-width="1.1" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${peakX + 5}" y="${(oz + pz(s.peakH)) / 2 + 3}" fill="#00FF88" font-family="monospace" font-size="${big ? 10 : 8.5}" font-weight="700">${s.peakH.toFixed(1)}</text>`;
+    }
+
+    // Helper: Front View (XZ Plane) showing Left Leg + Right Leg + Open Center Cable Bay
+    function drawFrontView(bx, by, bw, bh, big) {
+        const padX = 36, padT = 28, padB = 30;
+        const maxW = Math.max(s.outerSpan, s.edgeW) + 24;
+        const maxZ = Math.max(s.tvH + 14, s.peakH + 12, 90);
+        const sc = Math.min((bw - padX * 2) / maxW, (bh - padT - padB) / maxZ);
+        const cx = bx + bw / 2;
+        const oz = by + bh - padB;
+        const py = (y) => cx + y * sc;
+        const pz = (z) => oz - z * sc;
+
+        out += `<line x1="${bx + 12}" y1="${oz}" x2="${bx + bw - 12}" y2="${oz}" stroke="#FAC800" stroke-width="2" />`;
+        out += `<line x1="${bx + 14}" y1="${pz(s.tvH)}" x2="${bx + bw - 14}" y2="${pz(s.tvH)}" stroke="${gapColor}" stroke-dasharray="5,3" stroke-width="1.1" />`;
+
+        const halfOut = s.outerSpan / 2;
+        const halfEdge = s.edgeW / 2;
+        const legH = s.rearUnderH + s.lipH;
+
+        // Left Leg & Right Leg (Orange)
+        [-1, 1].forEach(sign => {
+            const outerY = sign * halfOut;
+            const innerY = sign * (halfOut - s.legW);
+            const cheekInnerY = sign * (halfOut - s.wallT);
+            const xL = Math.min(py(outerY), py(innerY));
+            const wBase = Math.abs(py(outerY) - py(innerY));
+            const xC = Math.min(py(outerY), py(cheekInnerY));
+            const wCheek = Math.abs(py(outerY) - py(cheekInnerY));
+            // Main riser leg body
+            out += `<rect x="${xL.toFixed(1)}" y="${pz(s.rearUnderH).toFixed(1)}" width="${wBase.toFixed(1)}" height="${(oz - pz(s.rearUnderH)).toFixed(1)}" fill="rgba(255,153,0,0.34)" stroke="#FF9900" stroke-width="1.8" />`;
+            // Outer side cheek (only if not inset under grip pad)
+            if (s.hasSideCheeks) {
+                out += `<rect x="${xC.toFixed(1)}" y="${pz(legH).toFixed(1)}" width="${wCheek.toFixed(1)}" height="${(pz(s.rearUnderH) - pz(legH)).toFixed(1)}" fill="rgba(255,153,0,0.45)" stroke="#FF9900" stroke-width="1.5" />`;
+            }
+        });
+
+        // Front crossbar (connects front of Left & Right legs; rear stays open for TV stand)
+        if (s.crossbarDepth > 0 && s.crossbarHeight > 0) {
+            const cbH = Math.min(s.crossbarHeight, Math.max(6, s.legFrontUnderH - 3));
+            const innerHalf = halfOut - s.legW;
+            out += `<rect x="${py(-innerHalf).toFixed(1)}" y="${pz(cbH).toFixed(1)}" width="${(innerHalf * 2 * sc).toFixed(1)}" height="${(cbH * sc).toFixed(1)}" fill="rgba(0, 255, 136, 0.3)" stroke="#00FF88" stroke-width="1.6" />`;
+            out += `<text x="${cx}" y="${pz(cbH / 2) + 3}" fill="#00FF88" font-family="monospace" font-size="${big ? 9.5 : 7.5}" font-weight="700" text-anchor="middle">FRONT CROSSBAR (DOVETAIL)</text>`;
+        }
+
+        // Corsair Xeneon Edge front projection (Cyan)
+        out += `<rect x="${py(-halfEdge).toFixed(1)}" y="${pz(s.peakH).toFixed(1)}" width="${(s.edgeW * sc).toFixed(1)}" height="${((s.peakH - s.frontLift) * sc).toFixed(1)}" rx="3" fill="rgba(0,240,255,0.12)" stroke="#00F0FF" stroke-width="1.8" />`;
+        out += `<text x="${cx}" y="${pz(s.rearUnderH * 0.62)}" fill="rgba(255,255,255,0.65)" font-family="monospace" font-size="${big ? 10 : 8}" text-anchor="middle">REAR OPEN FOR TV STAND</text>`;
+        out += `<text x="${cx}" y="${pz(s.rearUnderH * 0.62) + 11}" fill="#00FF88" font-family="monospace" font-size="${big ? 10 : 8}" font-weight="700" text-anchor="middle">${s.centerBay.toFixed(0)}mm × ${s.rearOpenDepth.toFixed(0)}mm CLEAR</text>`;
+
+        out += `<text x="${cx}" y="${by + 15}" fill="#00F0FF" font-family="monospace" font-size="${big ? 12 : 9.5}" font-weight="700" text-anchor="middle">FRONT VIEW (LEFT + RIGHT LEGS)</text>`;
+        out += `<line x1="${py(-halfOut)}" y1="${oz + 16}" x2="${py(halfOut)}" y2="${oz + 16}" stroke="#00FF88" stroke-width="1.1" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${cx}" y="${oz + 27}" fill="#00FF88" font-family="monospace" font-size="${big ? 10 : 8.5}" font-weight="700" text-anchor="middle">TOTAL W: ${s.outerSpan.toFixed(1)}mm (2x ${s.legW.toFixed(0)}mm LEGS)</text>`;
+    }
+
+    // Helper: Top View (XY Plane) showing Portrait Xeneon Edge + Left & Right Leg Footprints
+    function drawTopView(bx, by, bw, bh, big) {
+        const padX = 32, padT = 26, padB = 26;
+        const sc = Math.min((bw - padX * 2) / (s.screenFootX + 20), (bh - padT - padB) / (Math.max(s.outerSpan, s.edgeW) + 24));
+        const ox = bx + (bw - s.screenFootX * sc) / 2;
+        const cy = by + padT + (bh - padT - padB) / 2;
+        const px = (x) => ox + x * sc;
+        const py = (y) => cy + y * sc;
+
+        const halfOut = s.outerSpan / 2;
+        const halfEdge = s.edgeW / 2;
+
+        // Left & Right Leg footprints (Orange)
+        [-1, 1].forEach((sign, idx) => {
+            const yTop = sign < 0 ? py(-halfOut) : py(halfOut - s.legW);
+            out += `<rect x="${px(s.legStartX).toFixed(1)}" y="${yTop.toFixed(1)}" width="${((s.legEndX - s.legStartX) * sc).toFixed(1)}" height="${(s.legW * sc).toFixed(1)}" rx="2" fill="rgba(255,153,0,0.34)" stroke="#FF9900" stroke-width="1.8" />`;
+            out += `<text x="${px((s.legStartX + s.legEndX) / 2)}" y="${yTop + (s.legW * sc) / 2 + 3}" fill="#FFE0A3" font-family="monospace" font-size="${big ? 9 : 7.5}" font-weight="700" text-anchor="middle">${idx === 0 ? 'LEFT LEG' : 'RIGHT LEG'}</text>`;
+        });
+
+        // Front & Rear Crossbar footprints (Green) — encloses TV stand leg in center bay
+        const innerHalf = halfOut - s.legW;
+        if (s.crossbarDepth > 0) {
+            out += `<rect x="${px(s.legStartX).toFixed(1)}" y="${py(-innerHalf).toFixed(1)}" width="${(s.crossbarDepth * sc).toFixed(1)}" height="${(innerHalf * 2 * sc).toFixed(1)}" fill="rgba(0,255,136,0.3)" stroke="#00FF88" stroke-width="1.6" />`;
+        }
+        if (s.rearCrossbarDepth > 0) {
+            const rcbX = s.screenFootX - s.rearCrossbarDepth;
+            out += `<rect x="${px(rcbX).toFixed(1)}" y="${py(-innerHalf).toFixed(1)}" width="${(s.rearCrossbarDepth * sc).toFixed(1)}" height="${(innerHalf * 2 * sc).toFixed(1)}" fill="rgba(0,255,136,0.3)" stroke="#00FF88" stroke-width="1.6" />`;
+        }
+        if (s.crossbarDepth > 0 || s.rearCrossbarDepth > 0) {
+            const bayCenterX = s.legStartX + s.crossbarDepth + s.rearOpenDepth * 0.5;
+            out += `<text x="${px(bayCenterX)}" y="${cy + 3}" fill="#00FF88" font-family="monospace" font-size="${big ? 9 : 7.5}" font-weight="700" text-anchor="middle">TV LEG BAY (${s.centerBay.toFixed(0)}×${s.rearOpenDepth.toFixed(0)})</text>`;
+        }
+
+        // Xeneon Edge top outline (Cyan)
+        out += `<rect x="${px(0).toFixed(1)}" y="${py(-halfEdge).toFixed(1)}" width="${(s.screenFootX * sc).toFixed(1)}" height="${(s.edgeW * sc).toFixed(1)}" rx="3" fill="rgba(0,240,255,0.12)" stroke="#00F0FF" stroke-width="1.8" />`;
+        out += `<text x="${px(s.screenFootX * 0.45)}" y="${cy + 3}" fill="#00F0FF" font-family="monospace" font-size="${big ? 11 : 8.5}" font-weight="700" text-anchor="middle">XENEON EDGE (${s.edgeLen.toFixed(0)}×${s.edgeW.toFixed(0)})</text>`;
+
+        out += `<text x="${bx + bw / 2}" y="${by + 15}" fill="#00F0FF" font-family="monospace" font-size="${big ? 12 : 9.5}" font-weight="700" text-anchor="middle">TOP VIEW (DESK FOOTPRINT)</text>`;
+    }
+
+    if (mode === 'side') {
+        drawSideView(0, 0, 600, 400, true);
+    } else if (mode === 'front') {
+        drawFrontView(0, 0, 600, 400, true);
+    } else if (mode === 'top') {
+        drawTopView(0, 0, 600, 400, true);
+    } else {
+        // ALL VIEWS: Full-width Side Profile on top half, Front + Top on bottom half
+        out += `<line x1="10" y1="204" x2="590" y2="204" stroke="rgba(0,240,255,0.15)" stroke-width="1" />`;
+        out += `<line x1="290" y1="204" x2="290" y2="395" stroke="rgba(0,240,255,0.15)" stroke-width="1" />`;
+        drawSideView(0, 0, 600, 202, false);
+        drawFrontView(0, 206, 288, 194, false);
+        drawTopView(292, 206, 308, 194, false);
+    }
+
+    svg.innerHTML = out;
+    const scaleTag = document.getElementById('blueprint-scale-tag');
+    if (scaleTag) {
+        scaleTag.innerText = `2-LEG PORTRAIT STAND // TILT ${s.tiltDeg.toFixed(1)}° | PEAK ${s.peakH.toFixed(1)}mm | TV GAP ${s.tvGap >= 0 ? '+' : ''}${s.tvGap.toFixed(1)}mm`;
+    }
+}
+
+function getContourMeshFeature() {
+    const feats = blueprintState.features || [];
+    return feats.find(f => f && f.type === 'contour_mesh' && Array.isArray(f.outline) && f.outline.length >= 3) || null;
+}
+
+function isContourMeshBlueprint() {
+    return Boolean(getContourMeshFeature());
+}
+
+function getScaledContourMesh() {
+    const feat = getContourMeshFeature();
+    if (!feat) return null;
+    const params = blueprintState.parameters || {};
+
+    function gv(names, fallback) {
+        for (const n of names) {
+            for (const [k, p] of Object.entries(params)) {
+                if (k.toLowerCase() === n.toLowerCase()) {
+                    const raw = (p && typeof p === 'object') ? (p.override !== undefined ? p.override : p.value) : p;
+                    const v = Number(raw);
+                    if (!isNaN(v) && v > 0) return v;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    const baseL = Number(feat.base_length) || 100;
+    const baseW = Number(feat.base_width) || 40;
+    const baseT = Number(feat.base_thickness) || 15;
+
+    const L = gv(['length', 'overall_length', 'len'], baseL);
+    const W = gv(['max_width', 'width', 'body_width'], baseW);
+    const T = gv(['thickness', 'height', 'depth'], baseT);
+    const sx = L / baseL;
+    const sy = W / baseW;
+    const sz = T / baseT;
+
+    const scalePt2 = ([x, y]) => [x * sx, y * sy];
+    const scalePt3 = ([x, y, z]) => [x * sx, y * sy, z * sz];
+
+    const outline = feat.outline.map(scalePt2);
+    const cutouts = (feat.cutouts || []).map(c => ({
+        ...c,
+        points: (c.points || []).map(scalePt2)
+    }));
+    const subparts = (feat.subparts || []).map(sp => ({
+        ...sp,
+        points: (sp.points || []).map(scalePt2),
+        z0: (sp.z0 !== undefined ? sp.z0 : 0) * sz,
+        z1: (sp.z1 !== undefined ? sp.z1 : baseT) * sz
+    }));
+    const sideProfile = Array.isArray(feat.side_profile)
+        ? feat.side_profile.map(([x, z]) => [x * sx, z * sz])
+        : null;
+
+    const focusRegions = {};
+    if (feat.focus_regions) {
+        for (const [k, r] of Object.entries(feat.focus_regions)) {
+            focusRegions[k.toLowerCase()] = {
+                ...r,
+                focusX: (r.focusX || 0) * sx,
+                focusY: (r.focusY || 0) * sy,
+                focusZ: (r.focusZ || 0) * sz,
+                span: Array.isArray(r.span) ? r.span.map(scalePt3) : null,
+                ext: Array.isArray(r.ext) ? r.ext.map(scalePt3) : null
+            };
+        }
+    }
+
+    const xs = outline.map(p => p[0]);
+    const ys = outline.map(p => p[1]);
+    return {
+        label: feat.label || 'CONTOURED SOLID',
+        L, W, T, sx, sy, sz,
+        minX: Math.min(...xs), maxX: Math.max(...xs),
+        minY: Math.min(...ys), maxY: Math.max(...ys),
+        outline,
+        cutouts,
+        subparts,
+        sideProfile,
+        focusRegions,
+        bodyColor: feat.body_color || 'rgba(0, 220, 240, 0.28)',
+        bodyStroke: feat.body_stroke || '#00F0FF',
+        hideRectEnvelope: Boolean(feat.hide_rect_envelope),
+        clearance: gv(['clearance'], 0),
+        wallThickness: gv(['wall_thickness'], 0)
+    };
+}
+
+function renderContourMeshSVG(svg, mode) {
+    const m = getScaledContourMesh();
+    if (!m) return;
+    const spanX = Math.max(10, m.maxX - m.minX);
+    const spanY = Math.max(10, m.maxY - m.minY);
+    const midX = (m.minX + m.maxX) / 2;
+    const midY = (m.minY + m.maxY) / 2;
+
+    let out = `
+        <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00F0FF" />
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00FF88" />
+            </marker>
+            <linearGradient id="contour-shade" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="rgba(0, 240, 255, 0.30)" />
+                <stop offset="50%" stop-color="rgba(0, 195, 225, 0.16)" />
+                <stop offset="100%" stop-color="rgba(0, 130, 175, 0.28)" />
+            </linearGradient>
+        </defs>
+        <pattern id="eng-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(0, 240, 255, 0.05)" stroke-width="0.5"/>
+        </pattern>
+        <rect width="600" height="400" fill="url(#eng-grid)" />
+    `;
+
+    function polyPath(pts, pxFn, pyFn) {
+        if (!pts || pts.length < 2) return '';
+        return 'M ' + pts.map(([x, y]) => `${pxFn(x).toFixed(1)} ${pyFn(y).toFixed(1)}`).join(' L ') + ' Z';
+    }
+
+    function drawTopView(cx, cy, maxW, maxH) {
+        const sc = Math.min(maxW / spanX, maxH / spanY);
+        const px = x => cx + (x - midX) * sc;
+        const py = y => cy + (y - midY) * sc;
+
+        // Centerline
+        out += `<line x1="${(px(m.minX) - 14).toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(px(m.maxX) + 14).toFixed(1)}" y2="${cy.toFixed(1)}" stroke="rgba(0,240,255,0.35)" stroke-dasharray="8,4,2,4" stroke-width="1" />`;
+
+        // Optional translucent case clearance envelope if wall_thickness is present
+        if (m.wallThickness > 0 && !m.hideRectEnvelope) {
+            const pad = (m.clearance + m.wallThickness) * sc;
+            out += `<rect x="${(px(m.minX) - pad).toFixed(1)}" y="${(py(m.minY) - pad).toFixed(1)}" width="${(spanX * sc + pad * 2).toFixed(1)}" height="${(spanY * sc + pad * 2).toFixed(1)}" rx="6" fill="rgba(255, 153, 0, 0.07)" stroke="rgba(255, 153, 0, 0.55)" stroke-dasharray="5,3" stroke-width="1.2" />`;
+        }
+
+        // Main contoured outline
+        out += `<path d="${polyPath(m.outline, px, py)}" fill="url(#contour-shade)" stroke="${m.bodyStroke}" stroke-width="2" />`;
+
+        // Subparts (e.g. rear end-cap, thumb slider)
+        m.subparts.forEach(sp => {
+            if (sp.points && sp.points.length >= 3) {
+                out += `<path d="${polyPath(sp.points, px, py)}" fill="${sp.fill || 'rgba(255,179,0,0.28)'}" stroke="${sp.stroke || '#FFB300'}" stroke-width="1.3" />`;
+            }
+        });
+
+        // Cutouts (e.g. blade track, lanyard loop hole)
+        m.cutouts.forEach(c => {
+            if (c.points && c.points.length >= 3) {
+                out += `<path d="${polyPath(c.points, px, py)}" fill="rgba(4, 10, 22, 0.85)" stroke="${c.stroke || 'rgba(0,240,255,0.65)'}" stroke-width="1.2" />`;
+            }
+        });
+
+        // Title & green dimension lines
+        out += `<text x="${cx.toFixed(1)}" y="${(py(m.minY) - 16).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">TOP VIEW (XY — CONTOURED PROFILE)</text>`;
+        const dimY = py(m.maxY) + 20;
+        out += `<line x1="${px(m.minX).toFixed(1)}" y1="${dimY.toFixed(1)}" x2="${px(m.maxX).toFixed(1)}" y2="${dimY.toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${cx.toFixed(1)}" y="${(dimY - 5).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="middle">${formatCaliperNumber(m.L)} mm</text>`;
+
+        const dimX = px(m.minX) - 18;
+        out += `<line x1="${dimX.toFixed(1)}" y1="${py(m.minY).toFixed(1)}" x2="${dimX.toFixed(1)}" y2="${py(m.maxY).toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${(dimX - 6).toFixed(1)}" y="${cy.toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="end">${formatCaliperNumber(m.W)}</text>`;
+    }
+
+    function drawFrontView(cx, cy, maxW, maxH) {
+        const sc = Math.min(maxW / spanX, maxH / Math.max(m.T, 12));
+        const px = x => cx + (x - midX) * sc;
+        const baseY = cy + (m.T * sc) / 2;
+        const pz = z => baseY - z * sc;
+
+        // Baseline
+        out += `<line x1="${(px(m.minX) - 14).toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${(px(m.maxX) + 14).toFixed(1)}" y2="${baseY.toFixed(1)}" stroke="rgba(255,179,0,0.4)" stroke-dasharray="5,3" stroke-width="1" />`;
+
+        if (m.sideProfile && m.sideProfile.length >= 3) {
+            out += `<path d="${polyPath(m.sideProfile, px, pz)}" fill="url(#contour-shade)" stroke="${m.bodyStroke}" stroke-width="1.8" />`;
+        } else {
+            out += `<rect x="${px(m.minX).toFixed(1)}" y="${pz(m.T).toFixed(1)}" width="${(spanX * sc).toFixed(1)}" height="${(m.T * sc).toFixed(1)}" rx="3" fill="url(#contour-shade)" stroke="${m.bodyStroke}" stroke-width="1.8" />`;
+        }
+
+        // Raised subparts in side profile (e.g. thumb slider button)
+        m.subparts.forEach(sp => {
+            if (sp.points && sp.points.length >= 3 && sp.z1 > sp.z0) {
+                const sxs = sp.points.map(p => p[0]);
+                const xA = Math.min(...sxs), xB = Math.max(...sxs);
+                out += `<rect x="${px(xA).toFixed(1)}" y="${pz(sp.z1).toFixed(1)}" width="${((xB - xA) * sc).toFixed(1)}" height="${((sp.z1 - sp.z0) * sc).toFixed(1)}" rx="2" fill="${sp.fill || 'rgba(255,179,0,0.32)'}" stroke="${sp.stroke || '#FFB300'}" stroke-width="1.3" />`;
+            }
+        });
+
+        out += `<text x="${cx.toFixed(1)}" y="${(pz(m.T) - 12).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">FRONT VIEW (XZ — SIDE PROFILE)</text>`;
+        const dimX = px(m.maxX) + 16;
+        out += `<line x1="${dimX.toFixed(1)}" y1="${pz(m.T).toFixed(1)}" x2="${dimX.toFixed(1)}" y2="${baseY.toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${(dimX + 6).toFixed(1)}" y="${((pz(m.T) + baseY) / 2 + 4).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700">${formatCaliperNumber(m.T)}</text>`;
+    }
+
+    function drawSideSectionView(cx, cy, maxW, maxH) {
+        const sc = Math.min(maxW / Math.max(m.T * 1.4, 18), maxH / Math.max(spanY * 1.2, 20));
+        const py = y => cy + (y - midY) * sc;
+        const baseX = cx - (m.T * sc) / 2;
+        const pz = z => baseX + z * sc;
+
+        // Main body block + upper hump step
+        const mainT = m.T * 0.78;
+        out += `<rect x="${pz(0).toFixed(1)}" y="${py(m.minY).toFixed(1)}" width="${(mainT * sc).toFixed(1)}" height="${(spanY * sc).toFixed(1)}" rx="4" fill="url(#contour-shade)" stroke="${m.bodyStroke}" stroke-width="1.8" />`;
+
+        // Protruding subparts (e.g. thumb slider on right/top face)
+        m.subparts.forEach(sp => {
+            if (sp.points && sp.points.length >= 3 && sp.z1 > mainT) {
+                const sys = sp.points.map(p => p[1]);
+                const yA = Math.min(...sys), yB = Math.max(...sys);
+                out += `<rect x="${pz(sp.z0).toFixed(1)}" y="${py(yA).toFixed(1)}" width="${((sp.z1 - sp.z0) * sc).toFixed(1)}" height="${((yB - yA) * sc).toFixed(1)}" rx="2" fill="${sp.fill || 'rgba(255,179,0,0.35)'}" stroke="${sp.stroke || '#FFB300'}" stroke-width="1.4" />`;
+            }
+        });
+
+        out += `<text x="${cx.toFixed(1)}" y="${(py(m.minY) - 14).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="middle">END VIEW (YZ)</text>`;
+        out += `<text x="${cx.toFixed(1)}" y="${(py(m.maxY) + 22).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="middle">${formatCaliperNumber(m.T)} × ${formatCaliperNumber(m.W)} mm</text>`;
+    }
+
+    if (mode === 'top') {
+        drawTopView(310, 200, 440, 220);
+    } else if (mode === 'front') {
+        drawFrontView(300, 210, 440, 180);
+    } else if (mode === 'side') {
+        drawSideSectionView(300, 200, 240, 240);
+    } else {
+        out += `<line x1="395" y1="14" x2="395" y2="386" stroke="rgba(0,240,255,0.16)" stroke-width="1" />`;
+        out += `<line x1="14" y1="220" x2="388" y2="220" stroke="rgba(0,240,255,0.14)" stroke-width="1" />`;
+        drawTopView(212, 112, 300, 120);
+        drawFrontView(206, 312, 295, 90);
+        drawSideSectionView(496, 200, 130, 180);
+    }
+
+    svg.innerHTML = out;
+    const scaleTag = document.getElementById('blueprint-scale-tag');
+    if (scaleTag) {
+        scaleTag.innerText = `${m.label} // ${formatCaliperNumber(m.L)} × ${formatCaliperNumber(m.W)} × ${formatCaliperNumber(m.T)} mm`;
+    }
+}
+
+function renderContourMesh3D(ctx, W, H) {
+    const m = getScaledContourMesh();
+    if (!m) return;
+    const activeK = (bp3d.activeParam || '').toLowerCase();
+    const spanX = Math.max(20, m.maxX - m.minX);
+    const spanY = Math.max(15, m.maxY - m.minY);
+    const scale = (Math.min(W, H) / Math.max(spanX * 0.9, spanY * 1.8, 85)) * bp3d.zoom;
+    const cx = W / 2;
+    const cy = H * 0.54;
+
+    const cosY = Math.cos(bp3d.rotY), sinY = Math.sin(bp3d.rotY);
+    const cosX = Math.cos(bp3d.rotX), sinX = Math.sin(bp3d.rotX);
+
+    function project(wx, wy, wz) {
+        const x = (wx - (bp3d.focusX || 0)) * scale;
+        const y = -(wz - m.T * 0.45 - (bp3d.focusZ || 0)) * scale;
+        const z = (wy - (bp3d.focusY || 0)) * scale;
+        const x1 = x * cosY + z * sinY;
+        const z1 = -x * sinY + z * cosY;
+        const y2 = y * cosX - z1 * sinX;
+        const z2 = y * sinX + z1 * cosX;
+        return [cx + x1, cy + y2, z2];
+    }
+
+    const faces = [];
+
+    function addExtrudedPoly(pts2D, z0, z1, fillTop, fillSide, strokeCol, lw = 1.0) {
+        const n = pts2D.length;
+        if (n < 3) return;
+        const bot = pts2D.map(([x, y]) => project(x, y, z0));
+        const top = pts2D.map(([x, y]) => project(x, y, z1));
+        faces.push({ pts: bot, fill: fillSide, stroke: strokeCol, lw });
+        faces.push({ pts: top, fill: fillTop, stroke: strokeCol, lw });
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            faces.push({
+                pts: [bot[i], bot[j], top[j], top[i]],
+                fill: fillSide,
+                stroke: strokeCol,
+                lw
+            });
+        }
+    }
+
+    // 1. Main contoured body solid
+    const mainT = m.T * 0.78;
+    addExtrudedPoly(m.outline, 0, mainT, 'rgba(0, 215, 235, 0.42)', 'rgba(0, 165, 205, 0.30)', '#00F0FF', 1.15);
+
+    // 2. Subparts (e.g., black rear end cap, raised thumb slider button)
+    m.subparts.forEach(sp => {
+        if (sp.points && sp.points.length >= 3) {
+            const hlSp = activeK && sp.highlight_key && activeK.includes(sp.highlight_key);
+            addExtrudedPoly(
+                sp.points, sp.z0, sp.z1,
+                hlSp ? 'rgba(0, 255, 136, 0.65)' : (sp.fill3d || sp.fill || 'rgba(255, 179, 0, 0.50)'),
+                hlSp ? 'rgba(0, 255, 136, 0.45)' : (sp.side3d || 'rgba(220, 140, 0, 0.38)'),
+                hlSp ? '#00FF88' : (sp.stroke || '#FFB300'),
+                hlSp ? 1.5 : 1.1
+            );
+        }
+    });
+
+    // 3. Top-face dark cutouts (lanyard hole, center blade track)
+    m.cutouts.forEach(c => {
+        if (c.points && c.points.length >= 3) {
+            faces.push({
+                pts: c.points.map(([x, y]) => project(x, y, mainT + 0.25)),
+                fill: 'rgba(3, 8, 18, 0.88)',
+                stroke: c.stroke || 'rgba(0, 240, 255, 0.75)',
+                lw: 1.1
+            });
+        }
+    });
+
+    // Painter's depth sort
+    faces.forEach(f => {
+        f.depth = f.pts.reduce((acc, p) => acc + p[2], 0) / f.pts.length;
+    });
+    faces.sort((a, b) => a.depth - b.depth);
+
+    faces.forEach(f => {
+        ctx.beginPath();
+        ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+        for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = f.fill;
+        ctx.fill();
+        ctx.strokeStyle = f.stroke;
+        ctx.lineWidth = f.lw;
+        ctx.stroke();
+    });
+
+    // Active Caliper Mode 3D Measurement Span
+    if (activeK) {
+        const paramObj = blueprintState.parameters && blueprintState.parameters[bp3d.activeParam];
+        const curVal = paramObj ? formatCaliperNumber(paramObj.override !== undefined ? paramObj.override : paramObj.value) : '';
+        const curUnit = (paramObj && paramObj.unit) ? paramObj.unit : 'mm';
+        const reg = m.focusRegions[activeK];
+        if (reg && reg.span && reg.span.length === 2) {
+            draw3DMeasureSpan(
+                ctx,
+                project(...reg.span[0]),
+                project(...reg.span[1]),
+                `▶ ${(reg.label || bp3d.activeParam).toUpperCase()}: ${curVal} ${curUnit}`,
+                reg.ext ? project(...reg.ext[0]) : null,
+                reg.ext ? project(...reg.ext[1]) : null
+            );
+        } else if (/thick|height/.test(activeK)) {
+            draw3DMeasureSpan(
+                ctx,
+                project(m.maxX + 10, 0, 0), project(m.maxX + 10, 0, m.T),
+                `▶ ${bp3d.activeParam.toUpperCase()}: ${curVal} ${curUnit}`,
+                project(m.maxX, 0, 0), project(m.maxX, 0, m.T)
+            );
+        } else if (/width/.test(activeK)) {
+            draw3DMeasureSpan(
+                ctx,
+                project(0, m.minY, m.T + 10), project(0, m.maxY, m.T + 10),
+                `▶ ${bp3d.activeParam.toUpperCase()}: ${curVal} ${curUnit}`,
+                project(0, m.minY, mainT), project(0, m.maxY, mainT)
+            );
+        } else {
+            draw3DMeasureSpan(
+                ctx,
+                project(m.minX, 0, m.T + 12), project(m.maxX, 0, m.T + 12),
+                `▶ ${bp3d.activeParam.toUpperCase()}: ${curVal} ${curUnit}`,
+                project(m.minX, 0, mainT), project(m.maxX, 0, mainT)
+            );
+        }
+    }
+
+    ctx.save();
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = '#00F0FF';
+    ctx.fillText(`${m.label} // ${formatCaliperNumber(m.L)} × ${formatCaliperNumber(m.W)} × ${formatCaliperNumber(m.T)} mm`, 10, 18);
+    if (activeK) {
+        ctx.fillStyle = '#00FF88';
+        ctx.fillText(`🎯 CALIPER FOCUS: ${bp3d.activeParam.toUpperCase()}`, 10, 33);
+    }
+    ctx.restore();
+}
+
+function isErgonomicMouseBlueprint() {
+    const feats = blueprintState.features || [];
+    const assembly = blueprintState.assembly || [];
+    const params = blueprintState.parameters || {};
+    if (feats.some(f => f && /mouse|thumb_wing|palm_arch/i.test(String(f.type || '') + ' ' + String(f.profile || '')))) return true;
+    if (assembly.some(a => a && /mouse|triathlon|mx master/i.test(String(a.name || '')))) return true;
+    return (params.thumb_wing_proj !== undefined || params.peak_from_rear !== undefined);
+}
+
+function getErgonomicMouseSpec() {
+    const params = blueprintState.parameters || {};
+    function gv(names, fallback) {
+        for (const n of names) {
+            for (const [k, p] of Object.entries(params)) {
+                if (k.toLowerCase() === n.toLowerCase()) {
+                    const raw = (p && typeof p === 'object') ? (p.override !== undefined ? p.override : p.value) : p;
+                    const v = Number(raw);
+                    if (!isNaN(v) && v > 0) return v;
+                }
+            }
+        }
+        return fallback;
+    }
+    const length = gv(['length', 'overall_length'], 115.5);
+    const width = gv(['width', 'max_width'], 74.5);
+    const height = gv(['height', 'thickness'], 45.2);
+    const frontWidth = Math.min(width * 0.92, gv(['front_width', 'body_width'], width * 0.75));
+    const thumbProj = Math.min(width * 0.4, gv(['thumb_wing_proj'], Math.max(0, width - frontWidth)));
+    const peakFromRear = Math.min(length * 0.75, Math.max(length * 0.25, gv(['peak_from_rear'], length * 0.44)));
+    const frontHeight = Math.min(height * 0.7, gv(['front_height', 'nose_height'], height * 0.41));
+    const baseLength = Math.min(length, gv(['base_length'], length * 0.9));
+    const baseWidth = Math.min(width, gv(['base_width'], width * 0.88));
+    return { length, width, height, frontWidth, thumbProj, peakFromRear, frontHeight, baseLength, baseWidth };
+}
+
+function getMouseHalfSection(u, s) {
+    // u in [0..1] from rear heel (0) to front nose (1)
+    // Returns { yLeft (top/thumb side, negative Y), yRight (right side, positive Y), zTop, zTilt }
+    const halfFront = s.frontWidth / 2;
+    const peakU = s.peakFromRear / s.length;
+
+    // Right side contour (smooth convex palm -> gentle inward waist -> rounded nose)
+    let rFrac = 1.0;
+    if (u < 0.16) rFrac = Math.sqrt(Math.max(0.05, u / 0.16));
+    else if (u > 0.86) rFrac = Math.sqrt(Math.max(0.08, (1.0 - u) / 0.14)) * 0.95;
+    else rFrac = 1.0 - 0.05 * Math.sin(((u - 0.16) / 0.7) * Math.PI);
+    const yRight = halfFront * rFrac;
+
+    // Left side contour (includes sculpted asymmetric thumb wing flaring out around u = 0.25..0.68)
+    let lBase = halfFront * rFrac;
+    let wing = 0;
+    if (u > 0.12 && u < 0.76) {
+        const wu = (u - 0.12) / 0.64;
+        wing = s.thumbProj * Math.pow(Math.sin(wu * Math.PI), 1.35);
+    }
+    const yLeft = -(lBase + wing);
+
+    // Ergonomic arch height zTop(u)
+    let zTop;
+    if (u <= peakU) {
+        const t = u / Math.max(0.05, peakU);
+        zTop = s.height * (0.28 + 0.72 * Math.sin(t * Math.PI * 0.5));
+    } else {
+        const t = (u - peakU) / Math.max(0.05, 1.0 - peakU);
+        zTop = s.frontHeight + (s.height - s.frontHeight) * Math.pow(Math.cos(t * Math.PI * 0.5), 1.15);
+    }
+    if (u < 0.04) zTop *= (0.45 + 0.55 * (u / 0.04));
+    if (u > 0.95) zTop *= (0.55 + 0.45 * ((1.0 - u) / 0.05));
+
+    return { yLeft, yRight, zTop, wing };
+}
+
+function renderErgonomicMouseSVG(svg, mode) {
+    const s = getErgonomicMouseSpec();
+    const L = s.length, W = s.width, H = s.height;
+
+    let out = `
+        <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00F0FF" />
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00FF88" />
+            </marker>
+            <linearGradient id="mouse-shade" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="rgba(120, 245, 255, 0.28)" />
+                <stop offset="50%" stop-color="rgba(0, 210, 245, 0.18)" />
+                <stop offset="100%" stop-color="rgba(0, 120, 175, 0.26)" />
+            </linearGradient>
+        </defs>
+        <pattern id="eng-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(0, 240, 255, 0.05)" stroke-width="0.5"/>
+        </pattern>
+        <rect width="600" height="400" fill="url(#eng-grid)" />
+    `;
+
+    function drawTopView(cx, cy, maxW, maxH) {
+        const sc = Math.min(maxW / L, maxH / W);
+        const x0 = cx - (L * sc) / 2;
+        const yOff = (s.thumbProj * 0.35) * sc;
+        const steps = 36;
+        const topPts = [];
+        const botPts = [];
+        for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            const sec = getMouseHalfSection(u, s);
+            const px = x0 + u * L * sc;
+            topPts.push([px, cy + yOff + sec.yLeft * sc]);
+            botPts.push([px, cy + yOff + sec.yRight * sc]);
+        }
+        let d = `M ${topPts[0][0].toFixed(1)} ${topPts[0][1].toFixed(1)} `;
+        for (let i = 1; i < topPts.length; i++) d += `L ${topPts[i][0].toFixed(1)} ${topPts[i][1].toFixed(1)} `;
+        for (let i = botPts.length - 1; i >= 0; i--) d += `L ${botPts[i][0].toFixed(1)} ${botPts[i][1].toFixed(1)} `;
+        d += 'Z';
+
+        const minY = Math.min(...topPts.map(p => p[1]));
+        const maxY = Math.max(...botPts.map(p => p[1]));
+        const xEnd = x0 + L * sc;
+
+        // Centerline
+        out += `<line x1="${(x0 - 14).toFixed(1)}" y1="${(cy + yOff).toFixed(1)}" x2="${(xEnd + 14).toFixed(1)}" y2="${(cy + yOff).toFixed(1)}" stroke="rgba(0,240,255,0.38)" stroke-dasharray="8,4,2,4" stroke-width="1" />`;
+        // Sculpted outer silhouette
+        out += `<path d="${d}" fill="url(#mouse-shade)" stroke="#00F0FF" stroke-width="2" />`;
+        // Inner thumb-rest contour ridge
+        const ridgePts = [];
+        for (let i = 5; i <= 27; i++) {
+            const u = i / steps;
+            const sec = getMouseHalfSection(u, s);
+            ridgePts.push(`${(x0 + u * L * sc).toFixed(1)},${(cy + yOff + (sec.yLeft + sec.wing * 0.65) * sc).toFixed(1)}`);
+        }
+        out += `<polyline points="${ridgePts.join(' ')}" fill="none" stroke="rgba(255,179,0,0.65)" stroke-width="1.2" stroke-dasharray="4,3" />`;
+
+        // L/R button split seam + Scroll wheel + Mode-shift button
+        const wheelX = xEnd - 23.5 * sc;
+        const wheelY = cy + yOff;
+        out += `<line x1="${(xEnd - 44 * sc).toFixed(1)}" y1="${wheelY.toFixed(1)}" x2="${xEnd.toFixed(1)}" y2="${wheelY.toFixed(1)}" stroke="rgba(0,240,255,0.55)" stroke-width="1" />`;
+        out += `<rect x="${(wheelX - 8 * sc).toFixed(1)}" y="${(wheelY - 3.6 * sc).toFixed(1)}" width="${(16 * sc).toFixed(1)}" height="${(7.2 * sc).toFixed(1)}" rx="3" fill="rgba(220,250,255,0.35)" stroke="#FFFFFF" stroke-width="1.2" />`;
+        out += `<rect x="${(wheelX - 18 * sc).toFixed(1)}" y="${(wheelY - 2.6 * sc).toFixed(1)}" width="${(6 * sc).toFixed(1)}" height="${(5.2 * sc).toFixed(1)}" rx="1.5" fill="rgba(0,240,255,0.28)" stroke="#00F0FF" stroke-width="1" />`;
+
+        // Title & Dimensions
+        out += `<text x="${cx.toFixed(1)}" y="${(minY - 12).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">TOP VIEW (XY — ASYMMETRIC THUMB WING)</text>`;
+        const dimY = maxY + 18;
+        out += `<line x1="${x0.toFixed(1)}" y1="${dimY.toFixed(1)}" x2="${xEnd.toFixed(1)}" y2="${dimY.toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${cx.toFixed(1)}" y="${(dimY - 4).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="middle">${formatCaliperNumber(L)} mm</text>`;
+        const dimX = x0 - 18;
+        out += `<line x1="${dimX.toFixed(1)}" y1="${minY.toFixed(1)}" x2="${dimX.toFixed(1)}" y2="${maxY.toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${(dimX - 6).toFixed(1)}" y="${((minY + maxY) / 2 + 4).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="end">${formatCaliperNumber(W)}</text>`;
+    }
+
+    function drawSideElevation(cx, cy, maxW, maxH) {
+        const sc = Math.min(maxW / L, maxH / H);
+        const x0 = cx - (L * sc) / 2;
+        const baseY = cy + (H * sc) / 2;
+        const steps = 36;
+        let d = `M ${(x0 + 4 * sc).toFixed(1)} ${baseY.toFixed(1)} `;
+        for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            const sec = getMouseHalfSection(u, s);
+            d += `L ${(x0 + u * L * sc).toFixed(1)} ${(baseY - sec.zTop * sc).toFixed(1)} `;
+        }
+        d += `L ${(x0 + (L - 3) * sc).toFixed(1)} ${baseY.toFixed(1)} Z`;
+
+        // Desk baseline
+        out += `<line x1="${(x0 - 14).toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${(x0 + L * sc + 14).toFixed(1)}" y2="${baseY.toFixed(1)}" stroke="rgba(255,179,0,0.45)" stroke-dasharray="5,3" stroke-width="1" />`;
+        out += `<path d="${d}" fill="url(#mouse-shade)" stroke="#00F0FF" stroke-width="2" />`;
+
+        // Side thumb gesture button + scroll wheel peek
+        const wx = x0 + (L - 23.5) * sc;
+        const wy = baseY - getMouseHalfSection((L - 23.5) / L, s).zTop * sc;
+        out += `<ellipse cx="${wx.toFixed(1)}" cy="${(wy - 1.5).toFixed(1)}" rx="${(7 * sc).toFixed(1)}" ry="${(3.5 * sc).toFixed(1)}" fill="rgba(230,250,255,0.45)" stroke="#FFFFFF" stroke-width="1.1" />`;
+        const gx = x0 + (L * 0.56) * sc;
+        const gy = baseY - (H * 0.34) * sc;
+        out += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${Math.max(4, 4.5 * sc).toFixed(1)}" fill="rgba(255,179,0,0.25)" stroke="#FFB300" stroke-width="1.2" />`;
+
+        const peakX = x0 + s.peakFromRear * sc;
+        const peakY = baseY - H * sc;
+        out += `<line x1="${peakX.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${peakX.toFixed(1)}" y2="${peakY.toFixed(1)}" stroke="rgba(0,255,136,0.45)" stroke-dasharray="3,3" stroke-width="1" />`;
+
+        out += `<text x="${cx.toFixed(1)}" y="${(peakY - 12).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">LEFT/RIGHT PROFILE (XZ — PALM ARCH)</text>`;
+        const dimX = x0 + L * sc + 18;
+        out += `<line x1="${dimX.toFixed(1)}" y1="${peakY.toFixed(1)}" x2="${dimX.toFixed(1)}" y2="${baseY.toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${(dimX + 6).toFixed(1)}" y="${((peakY + baseY) / 2 + 4).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700">${formatCaliperNumber(H)}</text>`;
+    }
+
+    function drawCrossSectionView(cx, cy, maxW, maxH) {
+        const sc = Math.min(maxW / W, maxH / H);
+        const baseY = cy + (H * sc) / 2;
+        const peakU = s.peakFromRear / s.length;
+        const sec = getMouseHalfSection(peakU, s);
+        const xL = cx + sec.yLeft * sc;
+        const xR = cx + sec.yRight * sc;
+        const bodyL = cx - (s.frontWidth / 2) * sc;
+        const topY = baseY - H * sc;
+
+        // Asymmetric domed ergonomic cross-section with left flared thumb wing
+        const d = `M ${xL.toFixed(1)} ${(baseY - 4 * sc).toFixed(1)} ` +
+                  `Q ${(xL + s.thumbProj * 0.45 * sc).toFixed(1)} ${(baseY - 11 * sc).toFixed(1)} ${bodyL.toFixed(1)} ${(baseY - H * 0.62 * sc).toFixed(1)} ` +
+                  `Q ${(cx - 4 * sc).toFixed(1)} ${(topY - 3 * sc).toFixed(1)} ${(cx + 12 * sc).toFixed(1)} ${(topY + 4 * sc).toFixed(1)} ` +
+                  `Q ${(xR + 2 * sc).toFixed(1)} ${(baseY - H * 0.55 * sc).toFixed(1)} ${xR.toFixed(1)} ${(baseY - 5 * sc).toFixed(1)} ` +
+                  `L ${(xR - 4 * sc).toFixed(1)} ${baseY.toFixed(1)} ` +
+                  `L ${(xL + 4 * sc).toFixed(1)} ${baseY.toFixed(1)} Z`;
+
+        out += `<line x1="${(xL - 12).toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${(xR + 12).toFixed(1)}" y2="${baseY.toFixed(1)}" stroke="rgba(255,179,0,0.45)" stroke-dasharray="5,3" stroke-width="1" />`;
+        out += `<path d="${d}" fill="url(#mouse-shade)" stroke="#00F0FF" stroke-width="2" />`;
+        out += `<text x="${cx.toFixed(1)}" y="${(topY - 14).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="middle">REAR/FRONT SECTION (YZ)</text>`;
+        out += `<line x1="${xL.toFixed(1)}" y1="${(baseY + 16).toFixed(1)}" x2="${xR.toFixed(1)}" y2="${(baseY + 16).toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+        out += `<text x="${cx.toFixed(1)}" y="${(baseY + 30).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="middle">${formatCaliperNumber(W)} × ${formatCaliperNumber(H)} mm</text>`;
+    }
+
+    if (mode === 'top') {
+        drawTopView(310, 200, 420, 260);
+    } else if (mode === 'front') {
+        drawSideElevation(300, 210, 430, 220);
+    } else if (mode === 'side') {
+        drawCrossSectionView(300, 210, 320, 220);
+    } else {
+        out += `<line x1="382" y1="14" x2="382" y2="386" stroke="rgba(0,240,255,0.16)" stroke-width="1" />`;
+        out += `<line x1="14" y1="215" x2="376" y2="215" stroke="rgba(0,240,255,0.14)" stroke-width="1" />`;
+        drawTopView(206, 108, 280, 140);
+        drawSideElevation(202, 310, 275, 115);
+        drawCrossSectionView(490, 205, 165, 140);
+    }
+
+    svg.innerHTML = out;
+    const scaleTag = document.getElementById('blueprint-scale-tag');
+    if (scaleTag) {
+        scaleTag.innerText = `ERGONOMIC MOUSE SPEC // ${formatCaliperNumber(L)} × ${formatCaliperNumber(W)} × ${formatCaliperNumber(H)} mm`;
+    }
+}
+
+function renderErgonomicMouse3D(ctx, W, H) {
+    const s = getErgonomicMouseSpec();
+    const L = s.length, Wd = s.width, Ht = s.height;
+    const activeK = (bp3d.activeParam || '').toLowerCase();
+
+    const scale = (Math.min(W, H) / Math.max(L * 0.95, Wd * 1.4, 90)) * bp3d.zoom;
+    const cx = W / 2;
+    const cy = H * 0.56;
+
+    const cosY = Math.cos(bp3d.rotY), sinY = Math.sin(bp3d.rotY);
+    const cosX = Math.cos(bp3d.rotX), sinX = Math.sin(bp3d.rotX);
+
+    function project(wx, wy, wz) {
+        // World: X = rear(-L/2)..front(+L/2), Y = left(-)..right(+), Z = desk(0)..top(+Ht)
+        const x = (wx - (bp3d.focusX || 0)) * scale;
+        const y = -(wz - Ht * 0.42 - (bp3d.focusZ || 0)) * scale;
+        const z = (wy - (bp3d.focusY || 0)) * scale;
+        const x1 = x * cosY + z * sinY;
+        const z1 = -x * sinY + z * cosY;
+        const y2 = y * cosX - z1 * sinX;
+        const z2 = y * sinX + z1 * cosX;
+        return [cx + x1, cy + y2, z2];
+    }
+
+    // Build sculpted 3D lofted shell ribs along X
+    const uCount = 12;
+    const vCount = 9; // cross-section points from left edge -> arched crown -> right edge -> base
+    const ribs = [];
+
+    for (let i = 0; i <= uCount; i++) {
+        const u = i / uCount;
+        const wx = -L / 2 + u * L;
+        const sec = getMouseHalfSection(u, s);
+        const spanY = sec.yRight - sec.yLeft;
+        const ring = [];
+        // Upper dome points (left to right)
+        for (let j = 0; j < vCount; j++) {
+            const v = j / (vCount - 1); // 0 = left/thumb edge, 1 = right edge
+            const wy = sec.yLeft + v * spanY;
+            // Asymmetric crown shifted slightly right of thumb wing
+            const wingFrac = sec.wing / Math.max(spanY, 1);
+            let hProfile;
+            if (v < wingFrac * 0.9) {
+                // Low sculpted thumb shelf
+                const vt = v / Math.max(0.05, wingFrac * 0.9);
+                hProfile = 0.08 + 0.16 * vt;
+            } else {
+                const vt = (v - wingFrac * 0.9) / Math.max(0.05, 1.0 - wingFrac * 0.9);
+                // Smooth arched palm dome tilting slightly downward toward right fingers
+                hProfile = Math.pow(Math.sin(vt * Math.PI), 0.78) * (1.06 - 0.16 * vt);
+                hProfile = Math.max(0.08, Math.min(1.0, hProfile));
+            }
+            const wz = sec.zTop * hProfile;
+            ring.push({ pt: project(wx, wy, wz), u, v, isWing: v < wingFrac * 1.15 });
+        }
+        // Flat desk base return edge
+        ring.push({ pt: project(wx, sec.yRight * 0.9, 0), u, v: 1.0, isBase: true });
+        ring.push({ pt: project(wx, sec.yLeft * 0.9, 0), u, v: 0.0, isBase: true });
+        ribs.push(ring);
+    }
+
+    const hlThumb = /thumb/.test(activeK);
+    const hlFront = /front/.test(activeK);
+    const hlBase = /base/.test(activeK);
+    const hlHeight = /height|peak/.test(activeK);
+
+    const faces = [];
+    for (let i = 0; i < uCount; i++) {
+        const rA = ribs[i];
+        const rB = ribs[i + 1];
+        const uMid = (i + 0.5) / uCount;
+        const len = rA.length;
+        for (let j = 0; j < len; j++) {
+            const k = (j + 1) % len;
+            const isBaseFace = (rA[j].isBase && rA[k].isBase);
+            const isWingFace = (rA[j].isWing || rA[k].isWing) && !isBaseFace;
+            const isFrontFace = uMid > 0.72 && !isBaseFace;
+            const isPeakFace = Math.abs(uMid - (s.peakFromRear / L)) < 0.16 && !isBaseFace && !isWingFace;
+
+            let hl = false;
+            if (hlThumb && isWingFace) hl = true;
+            else if (hlFront && isFrontFace) hl = true;
+            else if (hlBase && isBaseFace) hl = true;
+            else if (hlHeight && isPeakFace) hl = true;
+
+            const shade = isBaseFace ? 0.16 : (0.18 + 0.22 * Math.sin(((j + 0.5) / vCount) * Math.PI));
+            let fill = `rgba(0, 220, 255, ${shade.toFixed(2)})`;
+            let stroke = 'rgba(0, 240, 255, 0.52)';
+            let lw = 0.85;
+            if (hl) {
+                fill = 'rgba(0, 255, 136, 0.48)';
+                stroke = '#00FF88';
+                lw = 1.25;
+            } else if (isWingFace) {
+                fill = 'rgba(255, 179, 0, 0.24)';
+                stroke = 'rgba(255, 179, 0, 0.65)';
+            }
+
+            faces.push({
+                pts: [rA[j].pt, rA[k].pt, rB[k].pt, rB[j].pt],
+                fill, stroke, lw
+            });
+        }
+    }
+
+    // Add 3D scroll wheel accent on front upper crown
+    const wheelX = L / 2 - 23.5;
+    const wheelZ = getMouseHalfSection((L - 23.5) / L, s).zTop;
+    const wVerts = [
+        project(wheelX - 7, -3.2, wheelZ - 2), project(wheelX + 7, -3.2, wheelZ - 2),
+        project(wheelX + 7, 3.2, wheelZ - 2),  project(wheelX - 7, 3.2, wheelZ - 2),
+        project(wheelX - 6, -3.2, wheelZ + 3), project(wheelX + 6, -3.2, wheelZ + 3),
+        project(wheelX + 6, 3.2, wheelZ + 3),  project(wheelX - 6, 3.2, wheelZ + 3)
+    ];
+    [[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,3,7,4],[1,2,6,5]].forEach(idx => {
+        faces.push({
+            pts: idx.map(n => wVerts[n]),
+            fill: 'rgba(235, 250, 255, 0.65)',
+            stroke: '#FFFFFF',
+            lw: 1.0
+        });
+    });
+
+    faces.forEach(f => {
+        f.depth = f.pts.reduce((acc, p) => acc + p[2], 0) / f.pts.length;
+    });
+    faces.sort((a, b) => a.depth - b.depth);
+
+    faces.forEach(f => {
+        ctx.beginPath();
+        ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+        for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = f.fill;
+        ctx.fill();
+        ctx.strokeStyle = f.stroke;
+        ctx.lineWidth = f.lw;
+        ctx.stroke();
+    });
+
+    // Active Caliper Mode 3D Measurement Bracket
+    if (activeK) {
+        const paramObj = blueprintState.parameters && blueprintState.parameters[bp3d.activeParam];
+        const curVal = paramObj ? formatCaliperNumber(paramObj.override !== undefined ? paramObj.override : paramObj.value) : '';
+        const curUnit = (paramObj && paramObj.unit) ? paramObj.unit : 'mm';
+        const peakX = -L / 2 + s.peakFromRear;
+        const peakSec = getMouseHalfSection(s.peakFromRear / L, s);
+
+        if (/thumb/.test(activeK)) {
+            const bodyL = -(s.frontWidth / 2);
+            draw3DMeasureSpan(
+                ctx,
+                project(peakX, peakSec.yLeft, 18), project(peakX, bodyL, 18),
+                `▶ THUMB WING: ${curVal} ${curUnit}`,
+                project(peakX, peakSec.yLeft, 3), project(peakX, bodyL, 10)
+            );
+        } else if (/front_width/.test(activeK)) {
+            const fx = L / 2 - 22;
+            const fw = s.frontWidth / 2;
+            draw3DMeasureSpan(
+                ctx,
+                project(fx, -fw, s.frontHeight + 16), project(fx, fw, s.frontHeight + 16),
+                `▶ FRONT WIDTH: ${curVal} ${curUnit}`,
+                project(fx, -fw, 8), project(fx, fw, 8)
+            );
+        } else if (/front_height/.test(activeK)) {
+            const fx = L / 2 - 6;
+            draw3DMeasureSpan(
+                ctx,
+                project(fx + 14, 0, 0), project(fx + 14, 0, s.frontHeight),
+                `▶ FRONT HEIGHT: ${curVal} ${curUnit}`,
+                project(fx, 0, 0), project(fx, 0, s.frontHeight)
+            );
+        } else if (/peak_from_rear/.test(activeK)) {
+            draw3DMeasureSpan(
+                ctx,
+                project(-L / 2, 0, Ht + 12), project(peakX, 0, Ht + 12),
+                `▶ PEAK FROM REAR: ${curVal} ${curUnit}`,
+                project(-L / 2, 0, 10), project(peakX, 0, Ht)
+            );
+        } else if (/height/.test(activeK)) {
+            draw3DMeasureSpan(
+                ctx,
+                project(peakX, peakSec.yRight + 14, 0), project(peakX, peakSec.yRight + 14, Ht),
+                `▶ PEAK HEIGHT: ${curVal} ${curUnit}`,
+                project(peakX, 0, 0), project(peakX, 0, Ht)
+            );
+        } else if (/base_width/.test(activeK)) {
+            draw3DMeasureSpan(
+                ctx,
+                project(0, -s.baseWidth / 2, -10), project(0, s.baseWidth / 2, -10),
+                `▶ BASE WIDTH: ${curVal} ${curUnit}`,
+                project(0, -s.baseWidth / 2, 0), project(0, s.baseWidth / 2, 0)
+            );
+        } else if (/base_length/.test(activeK)) {
+            draw3DMeasureSpan(
+                ctx,
+                project(-s.baseLength / 2, 0, -10), project(s.baseLength / 2, 0, -10),
+                `▶ BASE LENGTH: ${curVal} ${curUnit}`,
+                project(-s.baseLength / 2, 0, 0), project(s.baseLength / 2, 0, 0)
+            );
+        } else if (/width/.test(activeK)) {
+            draw3DMeasureSpan(
+                ctx,
+                project(peakX, peakSec.yLeft, Ht + 12), project(peakX, peakSec.yRight, Ht + 12),
+                `▶ MAX WIDTH: ${curVal} ${curUnit}`,
+                project(peakX, peakSec.yLeft, 4), project(peakX, peakSec.yRight, 8)
+            );
+        } else {
+            draw3DMeasureSpan(
+                ctx,
+                project(-L / 2, 0, Ht + 14), project(L / 2, 0, Ht + 14),
+                `▶ LENGTH: ${curVal} ${curUnit}`,
+                project(-L / 2, 0, 8), project(L / 2, 0, s.frontHeight)
+            );
+        }
+    }
+
+    ctx.save();
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = '#00F0FF';
+    ctx.fillText(`ERGONOMIC MOUSE // ${formatCaliperNumber(L)} × ${formatCaliperNumber(Wd)} × ${formatCaliperNumber(Ht)} mm`, 10, 18);
+    if (activeK) {
+        ctx.fillStyle = '#00FF88';
+        ctx.fillText(`🎯 CALIPER FOCUS: ${bp3d.activeParam.toUpperCase()}`, 10, 33);
+    }
+    ctx.restore();
+}
+
+function isCylindricalBlueprint() {
+    const params = blueprintState.parameters || {};
+    const feats = blueprintState.features || [];
+
+    // 1. Explicit revolved / cylindrical feature hint
+    const cylFeatRe = /(revolve|cylinder|cylindrical|tube|pipe|rod|shaft|barrel|pen|stylus|cone|ring|disc|circular)/i;
+    if (feats.some(f => f && (cylFeatRe.test(String(f.type || '')) || cylFeatRe.test(String(f.profile || ''))))) {
+        return true;
+    }
+
+    // 2. Assembly name hint
+    const assembly = blueprintState.assembly || [];
+    if (assembly.some(a => a && /(pen|stylus|cylinder|rod|tube|shaft|bottle|dowel|pipe|ring)/i.test(String(a.name || '')))) {
+        return true;
+    }
+
+    // 3. Primary diameter parameter (excluding small secondary hole/bore keys)
+    const keys = Object.keys(params);
+    const hasPrimaryDia = keys.some(k => /^(diameter|outer_diameter|od|barrel_dia|barrel_diameter|body_diameter|cylinder_diameter)$/i.test(k));
+    return hasPrimaryDia;
+}
+
+function getCylindricalBlueprintSpec() {
+    const params = blueprintState.parameters || {};
+    const feats = blueprintState.features || [];
+
+    function gv(names, fallback = 0) {
+        for (const n of names) {
+            for (const [k, p] of Object.entries(params)) {
+                if (k.toLowerCase() === n.toLowerCase()) {
+                    const raw = (p && typeof p === 'object') ? (p.override !== undefined ? p.override : p.value) : p;
+                    const v = Number(raw);
+                    if (!isNaN(v) && v >= 0) return v;
+                }
+            }
+        }
+        for (const n of names) {
+            for (const [k, p] of Object.entries(params)) {
+                if (k.toLowerCase().includes(n.toLowerCase())) {
+                    const raw = (p && typeof p === 'object') ? (p.override !== undefined ? p.override : p.value) : p;
+                    const v = Number(raw);
+                    if (!isNaN(v) && v >= 0) return v;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    const diameter = Math.max(1.0, gv(['diameter', 'outer_diameter', 'od', 'barrel_dia', 'barrel_diameter', 'thickness'], 10.0));
+    const length = Math.max(diameter * 0.5, gv(['length', 'overall_length', 'height', 'len'], 100.0));
+    const innerDiameter = Math.min(diameter * 0.92, gv(['inner_diameter', 'id', 'bore_diameter', 'inner_dia'], 0));
+    const coneLength = Math.min(length * 0.45, gv(['cone_length', 'nose_length', 'taper_length'], 0));
+    const stylusCapLen = Math.min(length * 0.25, gv(['stylus_cap_len', 'cap_length', 'rear_cap_len'], 0));
+    const gripLength = Math.min(length * 0.45, gv(['grip_length'], 0));
+    const clipLength = Math.min(length * 0.65, gv(['clip_length'], 0));
+    const rawClipProj = gv(['clip_projection', 'clip_protrusion'], 0);
+    const maxWidth = gv(['width', 'max_width'], diameter + rawClipProj);
+    const clipProjection = rawClipProj > 0 ? rawClipProj : Math.max(0, maxWidth - diameter);
+    const hasAccentRings = feats.some(f => f && /accent_ring|collar/i.test(String(f.type || ''))) || gripLength > 0;
+    const hasClip = clipLength > 0 && clipProjection > 0.2;
+
+    return {
+        length,
+        diameter,
+        innerDiameter,
+        coneLength,
+        stylusCapLen,
+        gripLength,
+        clipLength,
+        clipProjection,
+        maxWidth: Math.max(diameter, maxWidth),
+        hasAccentRings,
+        hasClip
+    };
+}
+
+function renderCylindricalBlueprintSVG(svg, mode) {
+    const s = getCylindricalBlueprintSpec();
+    const L = s.length;
+    const D = s.diameter;
+    const R = D / 2;
+
+    let out = `
+        <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00F0FF" />
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#00FF88" />
+            </marker>
+            <linearGradient id="cyl-shade-v" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="rgba(0, 240, 255, 0.28)" />
+                <stop offset="30%" stop-color="rgba(160, 250, 255, 0.36)" />
+                <stop offset="65%" stop-color="rgba(0, 175, 220, 0.14)" />
+                <stop offset="100%" stop-color="rgba(0, 110, 160, 0.26)" />
+            </linearGradient>
+            <radialGradient id="cyl-end-rad" cx="38%" cy="35%" r="65%">
+                <stop offset="0%" stop-color="rgba(180, 252, 255, 0.34)" />
+                <stop offset="65%" stop-color="rgba(0, 210, 245, 0.16)" />
+                <stop offset="100%" stop-color="rgba(0, 120, 170, 0.26)" />
+            </radialGradient>
+        </defs>
+        <pattern id="eng-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(0, 240, 255, 0.05)" stroke-width="0.5"/>
+        </pattern>
+        <rect width="600" height="400" fill="url(#eng-grid)" />
+    `;
+
+    function drawLongitudinalView(cx, cy, maxPxW, maxPxH, title, showClipSide) {
+        const sc = Math.min(maxPxW / Math.max(L, 20), maxPxH / Math.max(s.maxWidth * 1.4, D * 1.6, 18));
+        // Enforce a readable minimum barrel height on screen for slender shafts/pens
+        const rawH = D * sc;
+        const barrelH = Math.max(rawH, Math.min(maxPxH * 0.52, 26));
+        const radY = barrelH / 2;
+        const visualYRatio = barrelH / Math.max(rawH, 0.01);
+        const sL = L * sc;
+        const x0 = cx - sL / 2;
+        const x1 = cx + sL / 2;
+
+        const capW = s.stylusCapLen * sc;
+        const coneW = s.coneLength * sc;
+        const tipRad = coneW > 0 ? Math.max(1.5, radY * 0.14) : radY;
+
+        // Axis centerline
+        out += `<line x1="${(x0 - 18).toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(x1 + 18).toFixed(1)}" y2="${cy.toFixed(1)}" stroke="rgba(0, 240, 255, 0.45)" stroke-dasharray="10,4,2,4" stroke-width="1" />`;
+
+        // Main silhouette path (left rounded stylus cap or flat end -> barrel -> tapered cone or flat right end)
+        const leftBodyX = x0 + (capW > 0 ? Math.min(capW * 0.45, radY) : 0);
+        const coneStartX = x1 - coneW;
+        let bodyPath = '';
+        if (capW > 0) {
+            bodyPath = `M ${leftBodyX.toFixed(1)} ${(cy - radY).toFixed(1)} ` +
+                       `L ${coneStartX.toFixed(1)} ${(cy - radY).toFixed(1)} ` +
+                       (coneW > 0 ? `L ${x1.toFixed(1)} ${(cy - tipRad).toFixed(1)} L ${x1.toFixed(1)} ${(cy + tipRad).toFixed(1)} L ${coneStartX.toFixed(1)} ${(cy + radY).toFixed(1)} ` : `L ${x1.toFixed(1)} ${(cy + radY).toFixed(1)} `) +
+                       `L ${leftBodyX.toFixed(1)} ${(cy + radY).toFixed(1)} ` +
+                       `Q ${x0.toFixed(1)} ${(cy + radY).toFixed(1)} ${x0.toFixed(1)} ${cy.toFixed(1)} ` +
+                       `Q ${x0.toFixed(1)} ${(cy - radY).toFixed(1)} ${leftBodyX.toFixed(1)} ${(cy - radY).toFixed(1)} Z`;
+        } else {
+            bodyPath = `M ${x0.toFixed(1)} ${(cy - radY).toFixed(1)} ` +
+                       `L ${coneStartX.toFixed(1)} ${(cy - radY).toFixed(1)} ` +
+                       (coneW > 0 ? `L ${x1.toFixed(1)} ${(cy - tipRad).toFixed(1)} L ${x1.toFixed(1)} ${(cy + tipRad).toFixed(1)} L ${coneStartX.toFixed(1)} ${(cy + radY).toFixed(1)} ` : `L ${x1.toFixed(1)} ${(cy + radY).toFixed(1)} `) +
+                       `L ${x0.toFixed(1)} ${(cy + radY).toFixed(1)} Z`;
+        }
+
+        out += `<path d="${bodyPath}" fill="url(#cyl-shade-v)" stroke="#00F0FF" stroke-width="1.8" />`;
+
+        // Cylindrical contour seam lines (cap seam, cone seam, dual accent rings)
+        if (capW > 0) {
+            const capX = x0 + capW;
+            out += `<line x1="${capX.toFixed(1)}" y1="${(cy - radY).toFixed(1)}" x2="${capX.toFixed(1)}" y2="${(cy + radY).toFixed(1)}" stroke="rgba(0, 240, 255, 0.7)" stroke-width="1.1" />`;
+        }
+        if (coneW > 0) {
+            out += `<line x1="${coneStartX.toFixed(1)}" y1="${(cy - radY).toFixed(1)}" x2="${coneStartX.toFixed(1)}" y2="${(cy + radY).toFixed(1)}" stroke="rgba(0, 240, 255, 0.85)" stroke-width="1.3" />`;
+        }
+        if (s.hasAccentRings) {
+            const ringBaseX = coneStartX - (s.gripLength > 0 ? s.gripLength * sc : sL * 0.18);
+            if (ringBaseX > x0 + capW + 4 && ringBaseX < coneStartX - 4) {
+                out += `<line x1="${ringBaseX.toFixed(1)}" y1="${(cy - radY).toFixed(1)}" x2="${ringBaseX.toFixed(1)}" y2="${(cy + radY).toFixed(1)}" stroke="#E6F7FF" stroke-width="1.5" />`;
+                out += `<line x1="${(ringBaseX - 4).toFixed(1)}" y1="${(cy - radY).toFixed(1)}" x2="${(ringBaseX - 4).toFixed(1)}" y2="${(cy + radY).toFixed(1)}" stroke="#E6F7FF" stroke-width="1.5" />`;
+            }
+        }
+
+        // Optional inner bore dashed hidden lines
+        if (s.innerDiameter > 0) {
+            const ir = (s.innerDiameter / 2) * sc * visualYRatio;
+            out += `<line x1="${x0.toFixed(1)}" y1="${(cy - ir).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${(cy - ir).toFixed(1)}" stroke="rgba(255, 179, 0, 0.65)" stroke-dasharray="5,3" stroke-width="1" />`;
+            out += `<line x1="${x0.toFixed(1)}" y1="${(cy + ir).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${(cy + ir).toFixed(1)}" stroke="rgba(255, 179, 0, 0.65)" stroke-dasharray="5,3" stroke-width="1" />`;
+        }
+
+        // Optional pocket clip
+        let bottomEdgeY = cy + radY;
+        if (s.hasClip) {
+            const clipStartX = x0 + Math.max(capW + 4, sL * 0.08);
+            const clipW = Math.min(s.clipLength * sc, (coneStartX - clipStartX) * 0.92);
+            if (showClipSide) {
+                const clipH = Math.max(5, Math.min(18, s.clipProjection * sc * Math.min(visualYRatio, 1.8)));
+                const cyClip = cy + radY;
+                out += `<path d="M ${clipStartX.toFixed(1)} ${cyClip.toFixed(1)} L ${(clipStartX + 4).toFixed(1)} ${(cyClip + clipH).toFixed(1)} L ${(clipStartX + clipW - 3).toFixed(1)} ${(cyClip + clipH).toFixed(1)} Q ${(clipStartX + clipW).toFixed(1)} ${(cyClip + clipH).toFixed(1)} ${(clipStartX + clipW).toFixed(1)} ${(cyClip + clipH * 0.45).toFixed(1)} L ${(clipStartX + clipW - 6).toFixed(1)} ${(cyClip + clipH * 0.45).toFixed(1)}" fill="rgba(255, 179, 0, 0.25)" stroke="#FFB300" stroke-width="1.5" />`;
+                bottomEdgeY = cyClip + clipH;
+            } else {
+                // Front view: clip strip centered on barrel
+                const stripH = Math.max(3, radY * 0.34);
+                out += `<rect x="${clipStartX.toFixed(1)}" y="${(cy - stripH / 2).toFixed(1)}" width="${clipW.toFixed(1)}" height="${stripH.toFixed(1)}" rx="2" fill="rgba(255, 179, 0, 0.28)" stroke="#FFB300" stroke-width="1.2" />`;
+            }
+        }
+
+        // Title
+        out += `<text x="${cx.toFixed(1)}" y="${(cy - radY - 16).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">${title}</text>`;
+
+        // Overall Length Dimension
+        const dimY = bottomEdgeY + 20;
+        out += `
+            <line x1="${x0.toFixed(1)}" y1="${dimY.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${dimY.toFixed(1)}" stroke="#00FF88" stroke-width="1.2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />
+            <line x1="${x0.toFixed(1)}" y1="${(cy + radY).toFixed(1)}" x2="${x0.toFixed(1)}" y2="${(dimY + 5).toFixed(1)}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <line x1="${x1.toFixed(1)}" y1="${(cy + tipRad).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${(dimY + 5).toFixed(1)}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <text x="${cx.toFixed(1)}" y="${(dimY - 5).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">${formatCaliperNumber(L)} mm</text>
+        `;
+
+        // Barrel Diameter Dimension on left
+        const dimX = x0 - 20;
+        out += `
+            <line x1="${dimX.toFixed(1)}" y1="${(cy - radY).toFixed(1)}" x2="${dimX.toFixed(1)}" y2="${(cy + radY).toFixed(1)}" stroke="#00FF88" stroke-width="1.1" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />
+            <line x1="${leftBodyX.toFixed(1)}" y1="${(cy - radY).toFixed(1)}" x2="${(dimX - 5).toFixed(1)}" y2="${(cy - radY).toFixed(1)}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <line x1="${leftBodyX.toFixed(1)}" y1="${(cy + radY).toFixed(1)}" x2="${(dimX - 5).toFixed(1)}" y2="${(cy + radY).toFixed(1)}" stroke="rgba(0,255,136,0.3)" stroke-width="0.8"/>
+            <text x="${(dimX - 6).toFixed(1)}" y="${(cy + 4).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="end">Ø${formatCaliperNumber(D)}</text>
+        `;
+    }
+
+    function drawCircularEndView(cx, cy, targetRadius, isFullView) {
+        const r = targetRadius;
+        const clipExtraPx = s.hasClip ? Math.max(10, (s.clipProjection / Math.max(D, 1)) * (r * 2)) : 0;
+
+        // Crosshair centerlines
+        const chExt = r + Math.max(18, clipExtraPx + 10);
+        out += `<line x1="${(cx - chExt).toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(cx + chExt).toFixed(1)}" y2="${cy.toFixed(1)}" stroke="rgba(0, 240, 255, 0.45)" stroke-dasharray="8,4,2,4" stroke-width="1" />`;
+        out += `<line x1="${cx.toFixed(1)}" y1="${(cy - r - 18).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(cy + r + clipExtraPx + 18).toFixed(1)}" stroke="rgba(0, 240, 255, 0.45)" stroke-dasharray="8,4,2,4" stroke-width="1" />`;
+
+        // Pocket clip radial projection on bottom of circle (matches top-view orientation)
+        if (s.hasClip) {
+            const clipW = Math.max(10, r * 0.34);
+            const clipTop = cy + r - 3;
+            out += `<rect x="${(cx - clipW / 2).toFixed(1)}" y="${clipTop.toFixed(1)}" width="${clipW.toFixed(1)}" height="${(clipExtraPx + 3).toFixed(1)}" rx="3" fill="rgba(255, 179, 0, 0.28)" stroke="#FFB300" stroke-width="1.6" />`;
+        }
+
+        // Main circular barrel cross-section
+        out += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="url(#cyl-end-rad)" stroke="#00F0FF" stroke-width="2.2" />`;
+
+        // Concentric inner bore circle (for tubes/rings) or tapered nib circle (for pens/cones)
+        if (s.innerDiameter > 0) {
+            const ir = r * (s.innerDiameter / D);
+            out += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${ir.toFixed(1)}" fill="rgba(4, 10, 22, 0.8)" stroke="#FFB300" stroke-width="1.5" stroke-dasharray="4,3" />`;
+        } else if (s.coneLength > 0) {
+            const nibR = Math.max(3, r * 0.16);
+            out += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r * 0.72).toFixed(1)}" fill="none" stroke="rgba(0, 240, 255, 0.28)" stroke-width="1" stroke-dasharray="3,3" />`;
+            out += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${nibR.toFixed(1)}" fill="rgba(230, 247, 255, 0.35)" stroke="#00F0FF" stroke-width="1.3" />`;
+        }
+
+        // Diagonal diameter arrow across the circle
+        const ang = -Math.PI / 4;
+        const ax1 = cx + r * Math.cos(ang), ay1 = cy + r * Math.sin(ang);
+        const ax2 = cx - r * Math.cos(ang), ay2 = cy - r * Math.sin(ang);
+        out += `<line x1="${ax2.toFixed(1)}" y1="${ay2.toFixed(1)}" x2="${ax1.toFixed(1)}" y2="${ay1.toFixed(1)}" stroke="#00FF88" stroke-width="1.3" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)" />`;
+
+        // Leader callout for Ø diameter
+        const lx = ax1 + (isFullView ? 22 : 12);
+        const ly = ay1 - (isFullView ? 18 : 12);
+        out += `<polyline points="${ax1.toFixed(1)},${ay1.toFixed(1)} ${lx.toFixed(1)},${ly.toFixed(1)} ${(lx + (isFullView ? 58 : 42)).toFixed(1)},${ly.toFixed(1)}" fill="none" stroke="#00FF88" stroke-width="1.1" />`;
+        out += `<text x="${(lx + 4).toFixed(1)}" y="${(ly - 4).toFixed(1)}" fill="#00FF88" font-family="monospace" font-size="${isFullView ? 13 : 11}" font-weight="700">Ø${formatCaliperNumber(D)} mm</text>`;
+
+        // If pocket clip exists, show total width dimension across barrel + clip
+        if (s.hasClip) {
+            const dimX = cx + r + (isFullView ? 32 : 20);
+            const yTop = cy - r;
+            const yBot = cy + r + clipExtraPx;
+            out += `
+                <line x1="${dimX.toFixed(1)}" y1="${yTop.toFixed(1)}" x2="${dimX.toFixed(1)}" y2="${yBot.toFixed(1)}" stroke="#FFB300" stroke-width="1.1" marker-start="url(#arrow)" marker-end="url(#arrow)" />
+                <line x1="${cx.toFixed(1)}" y1="${yTop.toFixed(1)}" x2="${(dimX + 4).toFixed(1)}" y2="${yTop.toFixed(1)}" stroke="rgba(255,179,0,0.35)" stroke-width="0.8" />
+                <line x1="${cx.toFixed(1)}" y1="${yBot.toFixed(1)}" x2="${(dimX + 4).toFixed(1)}" y2="${yBot.toFixed(1)}" stroke="rgba(255,179,0,0.35)" stroke-width="0.8" />
+                <text x="${(dimX + 6).toFixed(1)}" y="${((yTop + yBot) / 2 + 4).toFixed(1)}" fill="#FFB300" font-family="monospace" font-size="${isFullView ? 12 : 10}" font-weight="700">${formatCaliperNumber(s.maxWidth)}</text>
+            `;
+        }
+
+        // Title & Profile Badge
+        out += `<text x="${cx.toFixed(1)}" y="${(cy - r - (isFullView ? 34 : 26)).toFixed(1)}" fill="#00F0FF" font-family="monospace" font-size="${isFullView ? 13 : 10.5}" font-weight="700" text-anchor="middle">RIGHT VIEW (YZ CROSS-SECTION)</text>`;
+        out += `<text x="${cx.toFixed(1)}" y="${(cy + r + clipExtraPx + (isFullView ? 34 : 28)).toFixed(1)}" fill="rgba(0, 240, 255, 0.7)" font-family="monospace" font-size="${isFullView ? 11 : 9.5}" text-anchor="middle">CIRCULAR PROFILE (REVOLVED)</text>`;
+    }
+
+    if (mode === 'top') {
+        drawLongitudinalView(310, 200, 440, 140, 'TOP VIEW (XY PLANE — LONGITUDINAL)', true);
+    } else if (mode === 'front') {
+        drawLongitudinalView(310, 200, 440, 140, 'FRONT VIEW (XZ PLANE — ELEVATION)', false);
+    } else if (mode === 'side') {
+        drawCircularEndView(280, 205, 86, true);
+    } else {
+        // ALL VIEWS: Top & Front longitudinal on left, Enlarged Circular Side Cross-Section on right
+        out += `<line x1="382" y1="14" x2="382" y2="386" stroke="rgba(0, 240, 255, 0.16)" stroke-width="1" />`;
+        out += `<line x1="14" y1="205" x2="376" y2="205" stroke="rgba(0, 240, 255, 0.14)" stroke-width="1" />`;
+        drawLongitudinalView(212, 108, 285, 76, 'TOP VIEW (XY PLANE)', true);
+        drawLongitudinalView(212, 302, 285, 76, 'FRONT VIEW (XZ PLANE)', false);
+        drawCircularEndView(486, 195, 44, false);
+    }
+
+    svg.innerHTML = out;
+    const scaleTag = document.getElementById('blueprint-scale-tag');
+    if (scaleTag) {
+        scaleTag.innerText = `CYLINDRICAL SPEC // L ${formatCaliperNumber(L)}mm × Ø${formatCaliperNumber(D)}mm${s.hasClip ? ` (MAX W ${formatCaliperNumber(s.maxWidth)}mm)` : ''}`;
+    }
 }
 
 function renderBlueprintSVG() {
@@ -4899,6 +6721,26 @@ function renderBlueprintSVG() {
             <text x="300" y="195" fill="#00F0FF" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">TECHNICAL DRAFTING SHEET READY</text>
             <text x="300" y="215" fill="rgba(255, 255, 255, 0.5)" font-family="monospace" font-size="10" text-anchor="middle">PROMPT ANTIGRAVITY IN CHAT OR CAPTURE DESK CAM PHOTO</text>
         `;
+        return;
+    }
+
+    if (isTwoLegStandBlueprint()) {
+        renderTwoLegStandSVG(svg, blueprintState.drawMode);
+        return;
+    }
+
+    if (isContourMeshBlueprint()) {
+        renderContourMeshSVG(svg, blueprintState.drawMode);
+        return;
+    }
+
+    if (isErgonomicMouseBlueprint()) {
+        renderErgonomicMouseSVG(svg, blueprintState.drawMode);
+        return;
+    }
+
+    if (isCylindricalBlueprint()) {
+        renderCylindricalBlueprintSVG(svg, blueprintState.drawMode);
         return;
     }
 
@@ -5043,10 +6885,311 @@ let bp3d = {
     rotX: 0.5,
     rotY: -0.6,
     zoom: 1.0,
+    focusX: 0,
+    focusY: 0,
+    focusZ: 0,
+    activeParam: null,
+    animId: null,
     isDragging: false,
     lastX: 0,
     lastY: 0
 };
+
+function cancelBp3dAnim() {
+    if (bp3d.animId) {
+        cancelAnimationFrame(bp3d.animId);
+        bp3d.animId = null;
+    }
+}
+
+function animateBp3dCamera(target, durationMs = 420) {
+    cancelBp3dAnim();
+    const start = {
+        rotX: bp3d.rotX,
+        rotY: bp3d.rotY,
+        zoom: bp3d.zoom,
+        focusX: bp3d.focusX,
+        focusY: bp3d.focusY,
+        focusZ: bp3d.focusZ
+    };
+    const t0 = performance.now();
+
+    function step(now) {
+        const rawT = Math.min(1, (now - t0) / durationMs);
+        // Cubic ease-out
+        const e = 1 - Math.pow(1 - rawT, 3);
+        bp3d.rotX = start.rotX + (target.rotX - start.rotX) * e;
+        bp3d.rotY = start.rotY + (target.rotY - start.rotY) * e;
+        bp3d.zoom = start.zoom + (target.zoom - start.zoom) * e;
+        bp3d.focusX = start.focusX + (target.focusX - start.focusX) * e;
+        bp3d.focusY = start.focusY + (target.focusY - start.focusY) * e;
+        bp3d.focusZ = start.focusZ + (target.focusZ - start.focusZ) * e;
+        updateBlueprint3D();
+        if (rawT < 1) {
+            bp3d.animId = requestAnimationFrame(step);
+        } else {
+            bp3d.animId = null;
+        }
+    }
+    bp3d.animId = requestAnimationFrame(step);
+}
+
+function resetBlueprint3DCamera() {
+    bp3d.activeParam = null;
+    animateBp3dCamera({
+        rotX: 0.5,
+        rotY: -0.6,
+        zoom: 1.0,
+        focusX: 0,
+        focusY: 0,
+        focusZ: 0
+    }, 380);
+}
+
+function focusBlueprint3DOnParam(paramKey, forceAnimate = false) {
+    if (!paramKey) {
+        resetBlueprint3DCamera();
+        return;
+    }
+    if (!forceAnimate && bp3d.activeParam === paramKey) {
+        updateBlueprint3D();
+        return;
+    }
+    bp3d.activeParam = paramKey;
+    const k = String(paramKey).toLowerCase();
+
+    if (isContourMeshBlueprint()) {
+        const m = getScaledContourMesh();
+        const reg = m && m.focusRegions[k];
+        if (reg) {
+            animateBp3dCamera({
+                rotX: reg.rotX !== undefined ? reg.rotX : 0.45,
+                rotY: reg.rotY !== undefined ? reg.rotY : -0.35,
+                zoom: reg.zoom !== undefined ? reg.zoom : 1.8,
+                focusX: reg.focusX || 0,
+                focusY: reg.focusY || 0,
+                focusZ: reg.focusZ || 0
+            });
+        } else if (/thick|height/.test(k)) {
+            animateBp3dCamera({ rotX: 0.14, rotY: -0.25, zoom: 1.75, focusX: 0, focusY: 0, focusZ: 0 });
+        } else if (/width/.test(k)) {
+            animateBp3dCamera({ rotX: 0.78, rotY: -1.15, zoom: 1.65, focusX: 0, focusY: 0, focusZ: 0 });
+        } else {
+            animateBp3dCamera({ rotX: 0.48, rotY: -0.32, zoom: 1.1, focusX: 0, focusY: 0, focusZ: 0 });
+        }
+        return;
+    }
+
+    if (isErgonomicMouseBlueprint()) {
+        const s = getErgonomicMouseSpec();
+        const peakX = -s.length / 2 + s.peakFromRear;
+        if (/thumb/.test(k)) {
+            animateBp3dCamera({ rotX: 0.65, rotY: 0.45, zoom: 1.9, focusX: peakX, focusY: -s.frontWidth * 0.55, focusZ: 0 });
+        } else if (/front_width/.test(k)) {
+            animateBp3dCamera({ rotX: 0.72, rotY: -1.15, zoom: 1.7, focusX: s.length * 0.3, focusY: 0, focusZ: 0 });
+        } else if (/front_height/.test(k)) {
+            animateBp3dCamera({ rotX: 0.16, rotY: -0.25, zoom: 2.0, focusX: s.length * 0.36, focusY: 0, focusZ: -6 });
+        } else if (/peak_from_rear|height/.test(k)) {
+            animateBp3dCamera({ rotX: 0.14, rotY: -0.18, zoom: 1.45, focusX: peakX * 0.5, focusY: 0, focusZ: 4 });
+        } else if (/base/.test(k)) {
+            animateBp3dCamera({ rotX: -0.55, rotY: -0.4, zoom: 1.3, focusX: 0, focusY: 0, focusZ: -12 });
+        } else if (/width/.test(k)) {
+            animateBp3dCamera({ rotX: 0.85, rotY: -1.35, zoom: 1.4, focusX: peakX * 0.4, focusY: 0, focusZ: 0 });
+        } else {
+            animateBp3dCamera({ rotX: 0.35, rotY: -0.35, zoom: 1.1, focusX: 0, focusY: 0, focusZ: 0 });
+        }
+        return;
+    }
+
+    if (isCylindricalBlueprint()) {
+        const s = getCylindricalBlueprintSpec();
+        const L = s.length;
+        const R = s.diameter / 2;
+        const xStart = -L / 2;
+        const xEnd = L / 2;
+        const coneStart = xEnd - s.coneLength;
+        const clipStart = xStart + Math.max(s.stylusCapLen + 3, L * 0.08);
+        const clipEnd = Math.min(coneStart - 2, clipStart + s.clipLength);
+        const clipMidX = (clipStart + clipEnd) / 2;
+
+        if (/stylus|rear_cap|cap_len/.test(k)) {
+            animateBp3dCamera({
+                rotX: 0.28,
+                rotY: 0.42,
+                zoom: 3.1,
+                focusX: xStart + Math.max(s.stylusCapLen * 0.5, L * 0.05),
+                focusY: 0,
+                focusZ: 0
+            });
+            return;
+        }
+        if (/cone|nose|taper|nib/.test(k)) {
+            animateBp3dCamera({
+                rotX: 0.24,
+                rotY: -0.38,
+                zoom: 2.75,
+                focusX: xEnd - Math.max(s.coneLength * 0.5, L * 0.08),
+                focusY: 0,
+                focusZ: 0
+            });
+            return;
+        }
+        if (/grip/.test(k)) {
+            const gripMidX = coneStart - Math.max(s.gripLength * 0.5, L * 0.1);
+            animateBp3dCamera({
+                rotX: 0.25,
+                rotY: -0.32,
+                zoom: 2.4,
+                focusX: gripMidX,
+                focusY: 0,
+                focusZ: 0
+            });
+            return;
+        }
+        if (/clip_proj|protrusion/.test(k)) {
+            animateBp3dCamera({
+                rotX: 0.16,
+                rotY: 1.32,
+                zoom: 3.2,
+                focusX: clipMidX,
+                focusY: R + s.clipProjection * 0.4,
+                focusZ: 0
+            });
+            return;
+        }
+        if (/clip/.test(k)) {
+            animateBp3dCamera({
+                rotX: 0.34,
+                rotY: -0.28,
+                zoom: 2.15,
+                focusX: clipMidX,
+                focusY: R * 0.65,
+                focusZ: 0
+            });
+            return;
+        }
+        if (/^width|max_width/.test(k)) {
+            animateBp3dCamera({
+                rotX: 0.18,
+                rotY: 1.24,
+                zoom: 2.65,
+                focusX: clipMidX,
+                focusY: s.clipProjection * 0.35,
+                focusZ: 0
+            });
+            return;
+        }
+        if (/dia|thick|od|id|bore/.test(k)) {
+            animateBp3dCamera({
+                rotX: 0.2,
+                rotY: 1.22,
+                zoom: 2.8,
+                focusX: 0,
+                focusY: 0,
+                focusZ: 0
+            });
+            return;
+        }
+        // Default cylindrical: full length overview
+        animateBp3dCamera({
+            rotX: 0.28,
+            rotY: -0.26,
+            zoom: 1.05,
+            focusX: 0,
+            focusY: 0,
+            focusZ: 0
+        });
+        return;
+    }
+
+    // Generic rectangular / box blueprint focus presets
+    if (/radius|fillet|corner/.test(k)) {
+        animateBp3dCamera({ rotX: 0.65, rotY: -0.75, zoom: 2.0, focusX: 25, focusY: 15, focusZ: 0 });
+    } else if (/thick|height|depth/.test(k)) {
+        animateBp3dCamera({ rotX: 0.18, rotY: -0.35, zoom: 1.65, focusX: 0, focusY: 0, focusZ: 0 });
+    } else if (/width/.test(k)) {
+        animateBp3dCamera({ rotX: 0.45, rotY: -1.15, zoom: 1.45, focusX: 0, focusY: 0, focusZ: 0 });
+    } else {
+        animateBp3dCamera({ rotX: 0.42, rotY: -0.45, zoom: 1.15, focusX: 0, focusY: 0, focusZ: 0 });
+    }
+}
+
+function draw3DMeasureSpan(ctx, pA, pB, label, extA = null, extB = null) {
+    ctx.save();
+    // Subtle extension guide lines from geometry to dimension line
+    if (extA && extB) {
+        ctx.strokeStyle = 'rgba(0, 255, 136, 0.45)';
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(extA[0], extA[1]); ctx.lineTo(pA[0], pA[1]);
+        ctx.moveTo(extB[0], extB[1]); ctx.lineTo(pB[0], pB[1]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    // Main glowing caliper span line
+    ctx.strokeStyle = '#00FF88';
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = '#00FF88';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(pA[0], pA[1]);
+    ctx.lineTo(pB[0], pB[1]);
+    ctx.stroke();
+
+    // Crisp glowing endpoints
+    [pA, pB].forEach(pt => {
+        ctx.beginPath();
+        ctx.arc(pt[0], pt[1], 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#00FF88';
+        ctx.fill();
+        ctx.strokeStyle = '#04121E';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+    });
+
+    // Label pill at midpoint
+    if (label) {
+        const mx = (pA[0] + pB[0]) / 2;
+        const my = (pA[1] + pB[1]) / 2 - 14;
+        ctx.shadowBlur = 0;
+        ctx.font = 'bold 12px monospace';
+        const tw = ctx.measureText(label).width;
+        const padX = 8, boxH = 20;
+        const bx = Math.max(6, Math.min((ctx.canvas.width - tw - padX * 2 - 6), mx - tw / 2 - padX));
+        const by = Math.max(40, Math.min(ctx.canvas.height - boxH - 6, my - boxH / 2));
+
+        ctx.fillStyle = 'rgba(3, 18, 22, 0.92)';
+        ctx.strokeStyle = '#00FF88';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.rect(bx, by, tw + padX * 2, boxH);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#00FF88';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, bx + padX, by + boxH / 2 + 0.5);
+    }
+    ctx.restore();
+}
+
+let bp3dResizeObs = null;
+
+function resizeBlueprint3DCanvas() {
+    if (!bp3d.canvas) return;
+    const wrap = document.getElementById('blueprint-3d-wrap');
+    if (!wrap) return;
+    const w = Math.max(200, wrap.clientWidth || 300);
+    const h = Math.max(160, wrap.clientHeight || 220);
+    if (bp3d.canvas.width !== w || bp3d.canvas.height !== h) {
+        bp3d.canvas.width = w;
+        bp3d.canvas.height = h;
+    }
+    updateBlueprint3D();
+}
 
 function initBlueprint3D() {
     bp3d.canvas = document.getElementById('blueprint-3d-canvas');
@@ -5054,12 +7197,17 @@ function initBlueprint3D() {
 
     const wrap = document.getElementById('blueprint-3d-wrap');
     if (wrap) {
-        bp3d.canvas.width = wrap.clientWidth || 300;
-        bp3d.canvas.height = wrap.clientHeight || 180;
+        bp3d.canvas.width = Math.max(200, wrap.clientWidth || 300);
+        bp3d.canvas.height = Math.max(160, wrap.clientHeight || 220);
+        if (!bp3dResizeObs && typeof ResizeObserver !== 'undefined') {
+            bp3dResizeObs = new ResizeObserver(() => resizeBlueprint3DCanvas());
+            bp3dResizeObs.observe(wrap);
+        }
     }
     bp3d.ctx = bp3d.canvas.getContext('2d');
 
     bp3d.canvas.onmousedown = (e) => {
+        cancelBp3dAnim();
         bp3d.isDragging = true;
         bp3d.lastX = e.clientX;
         bp3d.lastY = e.clientY;
@@ -5078,13 +7226,15 @@ function initBlueprint3D() {
 
     bp3d.canvas.onwheel = (e) => {
         e.preventDefault();
+        cancelBp3dAnim();
         bp3d.zoom *= (e.deltaY > 0 ? 0.9 : 1.1);
-        bp3d.zoom = Math.max(0.4, Math.min(bp3d.zoom, 2.5));
+        bp3d.zoom = Math.max(0.4, Math.min(bp3d.zoom, 4.5));
         updateBlueprint3D();
     };
 
     bp3d.canvas.ontouchstart = (e) => {
         if (e.touches.length === 1) {
+            cancelBp3dAnim();
             bp3d.isDragging = true;
             bp3d.lastX = e.touches[0].clientX;
             bp3d.lastY = e.touches[0].clientY;
@@ -5092,6 +7242,7 @@ function initBlueprint3D() {
     };
     bp3d.canvas.ontouchmove = (e) => {
         if (!bp3d.isDragging || e.touches.length !== 1) return;
+        e.preventDefault();
         const dx = e.touches[0].clientX - bp3d.lastX;
         const dy = e.touches[0].clientY - bp3d.lastY;
         bp3d.rotY += dx * 0.015;
@@ -5103,6 +7254,469 @@ function initBlueprint3D() {
     bp3d.canvas.ontouchend = () => { bp3d.isDragging = false; };
 
     updateBlueprint3D();
+}
+
+function renderTwoLegStand3D(ctx, W, H) {
+    const s = getTwoLegStandSpec();
+    const scale = (Math.min(W, H) / Math.max(s.edgeLen * 0.95, 220)) * 0.95 * bp3d.zoom;
+    const cx = W / 2;
+    const cy = H * 0.56;
+
+    // World coordinates centered around assembly centroid:
+    // X = front(-edgeLen/2) -> back(+edgeLen/2)
+    // Y = left(-outerSpan/2) -> right(+outerSpan/2)
+    // Z = up from desk (0 -> peakH)
+    const xOff = s.screenFootX / 2;
+    const zOff = s.peakH * 0.42;
+
+    const cosY = Math.cos(bp3d.rotY), sinY = Math.sin(bp3d.rotY);
+    const cosX = Math.cos(bp3d.rotX), sinX = Math.sin(bp3d.rotX);
+
+    function project(wx, wy, wz) {
+        const x = (wx - xOff) * scale;
+        const y = -(wz - zOff) * scale; // screen Y down = -world Z
+        const z = wy * scale;           // depth = world Y
+        const x1 = x * cosY + z * sinY;
+        const z1 = -x * sinY + z * cosY;
+        const y2 = y * cosX - z1 * sinX;
+        const z2 = y * sinX + z1 * cosX;
+        return [cx + x1, cy + y2, z2];
+    }
+
+    // Subtle Desk Grid (Z = 0)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(250, 200, 0, 0.14)';
+    ctx.lineWidth = 1;
+    const gMinX = -20, gMaxX = s.screenFootX + 30;
+    const gHalfY = s.outerSpan * 0.95;
+    for (let gx = gMinX; gx <= gMaxX; gx += 40) {
+        const a = project(gx, -gHalfY, 0);
+        const b = project(gx, gHalfY, 0);
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+    for (let gy = -gHalfY; gy <= gHalfY; gy += 35) {
+        const a = project(gMinX, gy, 0);
+        const b = project(gMaxX, gy, 0);
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+    ctx.restore();
+
+    const allFaces = [];
+
+    function addExtrudedXZPrism(polyXZ, y0, y1, fillSide, fillCap, strokeCol, lw = 1.1) {
+        const m = polyXZ.length;
+        const v0 = polyXZ.map(([x, z]) => project(x, y0, z));
+        const v1 = polyXZ.map(([x, z]) => project(x, y1, z));
+        allFaces.push({ pts: v0, fill: fillCap, stroke: strokeCol, lw });
+        allFaces.push({ pts: v1, fill: fillCap, stroke: strokeCol, lw });
+        for (let i = 0; i < m; i++) {
+            const j = (i + 1) % m;
+            allFaces.push({
+                pts: [v0[i], v0[j], v1[j], v1[i]],
+                fill: fillSide,
+                stroke: strokeCol,
+                lw
+            });
+        }
+    }
+
+    const halfOut = s.outerSpan / 2;
+    const halfEdge = s.edgeW / 2;
+    const x1 = s.legStartX;
+    const x2 = s.screenFootX;
+    const xBack = s.legEndX;
+    const z1 = s.legFrontUnderH;
+    const z2 = s.rearUnderH;
+    const zRearTop = Math.min(s.peakH - 2, z2 + s.lipH + 4);
+
+    // Build Left Leg (sign=-1) & Right Leg (sign=+1)
+    const legBodyPoly = [
+        [x1, 0], [xBack, 0], [xBack, zRearTop], [x2, zRearTop], [x2, z2], [x1, z1]
+    ];
+    const cheekPoly = [
+        [x1, z1], [x2, z2],
+        [x2 - s.lipH * s.sinA, z2 + s.lipH * s.cosA],
+        [x1 - s.lipH * s.sinA, z1 + s.lipH * s.cosA]
+    ];
+
+    [-1, 1].forEach(sign => {
+        const yOuter = sign * halfOut;
+        const yInner = sign * (halfOut - s.legW);
+        const yCheekIn = sign * (halfOut - s.wallT);
+        addExtrudedXZPrism(
+            legBodyPoly,
+            Math.min(yOuter, yInner), Math.max(yOuter, yInner),
+            'rgba(255, 145, 0, 0.42)', 'rgba(255, 170, 30, 0.56)', '#FF9900', 1.2
+        );
+        // Outer retention cheek (only when legs wrap outer edges instead of inset under grip pad)
+        if (s.hasSideCheeks) {
+            addExtrudedXZPrism(
+                cheekPoly,
+                Math.min(yOuter, yCheekIn), Math.max(yOuter, yCheekIn),
+                'rgba(255, 180, 40, 0.55)', 'rgba(255, 195, 70, 0.68)', '#FFB74D', 1.1
+            );
+        }
+    });
+
+    // Build Front & Rear Dovetail Crossbars (Green) — 4-piece flat-print frame assembled around TV leg
+    const innerHalf = halfOut - s.legW;
+    if (s.crossbarDepth > 0 && s.crossbarHeight > 0) {
+        const cbH = Math.min(s.crossbarHeight, Math.max(6, z1 - 3));
+        const cbPoly = [
+            [x1, 0], [x1 + s.crossbarDepth, 0], [x1 + s.crossbarDepth, cbH], [x1, cbH]
+        ];
+        addExtrudedXZPrism(
+            cbPoly,
+            -innerHalf, innerHalf,
+            'rgba(0, 255, 136, 0.38)', 'rgba(0, 255, 136, 0.52)', '#00FF88', 1.2
+        );
+    }
+    if (s.rearCrossbarDepth > 0 && s.crossbarHeight > 0) {
+        const rcbH = Math.min(s.crossbarHeight, Math.max(6, z2 - 6));
+        const rcbX = x2 - s.rearCrossbarDepth;
+        const rcbPoly = [
+            [rcbX, 0], [x2, 0], [x2, rcbH], [rcbX, rcbH]
+        ];
+        addExtrudedXZPrism(
+            rcbPoly,
+            -innerHalf, innerHalf,
+            'rgba(0, 255, 136, 0.38)', 'rgba(0, 255, 136, 0.52)', '#00FF88', 1.2
+        );
+    }
+
+    // Build Corsair Xeneon Edge 14.5" Reference Display (Portrait, translucent Cyan)
+    const edgePoly = [
+        [0, s.frontLift],
+        [x2, z2],
+        [x2 - s.edgeT * s.sinA, z2 + s.edgeT * s.cosA],
+        [-s.edgeT * s.sinA, s.frontLift + s.edgeT * s.cosA]
+    ];
+    addExtrudedXZPrism(
+        edgePoly,
+        -halfEdge, halfEdge,
+        'rgba(0, 240, 255, 0.16)', 'rgba(0, 240, 255, 0.24)', '#00F0FF', 1.2
+    );
+
+    // Painter's sort back-to-front
+    allFaces.forEach(f => {
+        f.depth = f.pts.reduce((acc, p) => acc + p[2], 0) / f.pts.length;
+    });
+    allFaces.sort((a, b) => a.depth - b.depth);
+
+    allFaces.forEach(f => {
+        ctx.beginPath();
+        ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+        for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = f.fill;
+        ctx.fill();
+        ctx.strokeStyle = f.stroke;
+        ctx.lineWidth = f.lw;
+        ctx.stroke();
+    });
+
+    // Draw dashed TV Bottom Clearance Plane (Z = tvH) at the rear
+    const tvA = project(x2 - 12, -halfOut - 18, s.tvH);
+    const tvB = project(x2 + 24, -halfOut - 18, s.tvH);
+    const tvC = project(x2 + 24, halfOut + 18, s.tvH);
+    const tvD = project(x2 - 12, halfOut + 18, s.tvH);
+    const gapColor = s.tvGap >= 1.0 ? '#00FF88' : '#FF4D6D';
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(tvA[0], tvA[1]); ctx.lineTo(tvB[0], tvB[1]); ctx.lineTo(tvC[0], tvC[1]); ctx.lineTo(tvD[0], tvD[1]);
+    ctx.closePath();
+    ctx.fillStyle = s.tvGap >= 1.0 ? 'rgba(0, 255, 136, 0.08)' : 'rgba(255, 77, 109, 0.14)';
+    ctx.fill();
+    ctx.strokeStyle = gapColor;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+
+    // Crisp HUD overlay pill
+    ctx.save();
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = '#FF9900';
+    ctx.fillText(`2x LEGS (${s.legLen.toFixed(0)}×${s.legW.toFixed(0)}mm)`, 10, 18);
+    ctx.fillStyle = '#00F0FF';
+    ctx.fillText(`XENEON EDGE PORTRAIT @ ${s.tiltDeg.toFixed(1)}°`, 10, 33);
+    ctx.fillStyle = gapColor;
+    ctx.fillText(`PEAK ${s.peakH.toFixed(1)}mm | TV GAP ${s.tvGap >= 0 ? '+' : ''}${s.tvGap.toFixed(1)}mm`, 10, 48);
+    ctx.restore();
+}
+
+function renderCylindricalBlueprint3D(ctx, W, H) {
+    const s = getCylindricalBlueprintSpec();
+    const L = s.length;
+    const R = s.diameter / 2;
+    const activeK = (bp3d.activeParam || '').toLowerCase();
+
+    const scale = (Math.min(W, H) / Math.max(L * 0.85, s.diameter * 3.5, 80)) * bp3d.zoom;
+    const cx = W / 2;
+    const cy = H / 2;
+
+    const cosY = Math.cos(bp3d.rotY), sinY = Math.sin(bp3d.rotY);
+    const cosX = Math.cos(bp3d.rotX), sinX = Math.sin(bp3d.rotX);
+
+    function project(wx, wy, wz) {
+        const x = (wx - (bp3d.focusX || 0)) * scale;
+        const y = (wy - (bp3d.focusY || 0)) * scale;
+        const z = (wz - (bp3d.focusZ || 0)) * scale;
+        const x1 = x * cosY + z * sinY;
+        const z1 = -x * sinY + z * cosY;
+        const y2 = y * cosX - z1 * sinX;
+        const z2 = y * sinX + z1 * cosX;
+        return [cx + x1, cy + y2, z2];
+    }
+
+    // Build revolved profile stations [x, radius, tag] along X from -L/2 to +L/2
+    const xStart = -L / 2;
+    const xEnd = L / 2;
+    const capLen = s.stylusCapLen;
+    const coneLen = s.coneLength;
+    const coneStart = xEnd - coneLen;
+    const gripStart = (s.gripLength > 0) ? Math.max(xStart + capLen + 2, coneStart - s.gripLength) : coneStart;
+
+    const stations = [];
+    if (capLen > 0) {
+        stations.push([xStart, Math.max(0.8, R * 0.45), 'cap']);
+        stations.push([xStart + capLen * 0.35, R * 0.92, 'cap']);
+        stations.push([xStart + capLen, R, 'cap']);
+    } else {
+        stations.push([xStart, R, 'barrel']);
+    }
+
+    if (s.hasAccentRings && s.gripLength > 0 && gripStart > xStart + capLen + 4 && gripStart < coneStart - 4) {
+        stations.push([gripStart - 2.5, R, 'barrel']);
+        stations.push([gripStart - 0.5, R * 1.03, 'ring']);
+        stations.push([gripStart + 1.5, R, 'ring']);
+        stations.push([coneStart, R, 'grip']);
+    } else {
+        stations.push([coneStart, R, 'barrel']);
+    }
+
+    if (coneLen > 0) {
+        stations.push([xEnd - coneLen * 0.25, R * 0.35, 'cone']);
+        stations.push([xEnd, Math.max(0.6, R * 0.14), 'cone']);
+    }
+
+    const radialSegs = 16;
+    const rings = stations.map(([sx, sr, tag]) => {
+        const pts = [];
+        for (let i = 0; i < radialSegs; i++) {
+            const a = (i / radialSegs) * Math.PI * 2;
+            pts.push(project(sx, sr * Math.cos(a), sr * Math.sin(a)));
+        }
+        return { pts, tag };
+    });
+
+    const hlCap = /stylus|rear_cap|cap_len/.test(activeK);
+    const hlCone = /cone|nose|taper|nib/.test(activeK);
+    const hlGrip = /grip/.test(activeK);
+    const hlClip = /clip|^width|max_width/.test(activeK);
+    const hlDia = /dia|thick|od|id|bore/.test(activeK);
+
+    const faces = [];
+
+    // Left and right end caps
+    faces.push({
+        pts: rings[0].pts,
+        fill: hlCap ? 'rgba(0, 255, 136, 0.52)' : 'rgba(0, 240, 255, 0.36)',
+        stroke: hlCap ? '#00FF88' : '#00F0FF',
+        lw: hlCap ? 1.5 : 1.0
+    });
+    faces.push({
+        pts: rings[rings.length - 1].pts,
+        fill: hlCone ? 'rgba(0, 255, 136, 0.58)' : 'rgba(200, 248, 255, 0.45)',
+        stroke: hlCone ? '#00FF88' : '#00F0FF',
+        lw: hlCone ? 1.5 : 1.0
+    });
+
+    // Cylindrical / tapered quad strips
+    for (let rIdx = 0; rIdx < rings.length - 1; rIdx++) {
+        const rA = rings[rIdx];
+        const rB = rings[rIdx + 1];
+        const tag = rB.tag;
+        const isHighlighted =
+            (hlCap && tag === 'cap') ||
+            (hlCone && tag === 'cone') ||
+            (hlGrip && (tag === 'grip' || tag === 'ring')) ||
+            (hlDia && (tag === 'barrel' || tag === 'grip'));
+
+        for (let i = 0; i < radialSegs; i++) {
+            const j = (i + 1) % radialSegs;
+            const shade = 0.22 + 0.22 * (0.5 + 0.5 * Math.cos((i / radialSegs) * Math.PI * 2 - 0.8));
+            let fill = `rgba(0, 225, 255, ${shade.toFixed(2)})`;
+            let stroke = 'rgba(0, 240, 255, 0.55)';
+            let lw = 0.75;
+
+            if (isHighlighted) {
+                fill = `rgba(0, 255, 136, ${(shade + 0.16).toFixed(2)})`;
+                stroke = '#00FF88';
+                lw = 1.15;
+            } else if (tag === 'cone') {
+                fill = `rgba(180, 245, 255, ${(shade + 0.14).toFixed(2)})`;
+                stroke = 'rgba(210, 250, 255, 0.7)';
+            } else if (tag === 'ring') {
+                fill = 'rgba(255, 255, 255, 0.65)';
+                stroke = '#FFFFFF';
+            } else if (tag === 'cap') {
+                fill = `rgba(0, 180, 230, ${(shade + 0.08).toFixed(2)})`;
+            }
+            faces.push({
+                pts: [rA.pts[i], rA.pts[j], rB.pts[j], rB.pts[i]],
+                fill,
+                stroke,
+                lw
+            });
+        }
+    }
+
+    // Optional 3D Pocket Clip bar along +Y side
+    const clipStartX = xStart + Math.max(capLen + 3, L * 0.08);
+    const clipEndX = Math.min(coneStart - 2, clipStartX + s.clipLength);
+    if (s.hasClip) {
+        const cy0 = R * 0.92;
+        const cy1 = R + s.clipProjection;
+        const cz = Math.max(1.2, R * 0.28);
+
+        const cVerts = [
+            project(clipStartX, cy0, -cz), project(clipEndX, cy0, -cz), project(clipEndX, cy1, -cz), project(clipStartX, cy1, -cz),
+            project(clipStartX, cy0,  cz), project(clipEndX, cy0,  cz), project(clipEndX, cy1,  cz), project(clipStartX, cy1,  cz)
+        ];
+        const cFaces = [
+            [0, 1, 2, 3], [4, 5, 6, 7],
+            [0, 1, 5, 4], [2, 3, 7, 6],
+            [0, 3, 7, 4], [1, 2, 6, 5]
+        ];
+        cFaces.forEach(idx => {
+            faces.push({
+                pts: idx.map(k => cVerts[k]),
+                fill: hlClip ? 'rgba(0, 255, 136, 0.62)' : 'rgba(255, 179, 0, 0.45)',
+                stroke: hlClip ? '#00FF88' : '#FFB300',
+                lw: hlClip ? 1.5 : 1.0
+            });
+        });
+    }
+
+    // Painter's depth sort
+    faces.forEach(f => {
+        f.depth = f.pts.reduce((acc, p) => acc + p[2], 0) / f.pts.length;
+    });
+    faces.sort((a, b) => a.depth - b.depth);
+
+    faces.forEach(f => {
+        ctx.beginPath();
+        ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+        for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i][0], f.pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = f.fill;
+        ctx.fill();
+        ctx.strokeStyle = f.stroke;
+        ctx.lineWidth = f.lw;
+        ctx.stroke();
+    });
+
+    // Active Caliper Mode 3D Measurement Bracket & Cross-Section Highlight
+    if (activeK) {
+        const paramObj = blueprintState.parameters && blueprintState.parameters[bp3d.activeParam];
+        const curVal = paramObj ? formatCaliperNumber(paramObj.override !== undefined ? paramObj.override : paramObj.value) : '';
+        const curUnit = (paramObj && paramObj.unit) ? paramObj.unit : 'mm';
+        const dimOff = Math.max(R * 1.9, 9);
+        const clipMidX = (clipStartX + clipEndX) / 2;
+
+        if (hlCap && capLen > 0) {
+            draw3DMeasureSpan(
+                ctx,
+                project(xStart, -dimOff, 0), project(xStart + capLen, -dimOff, 0),
+                `▶ STYLUS CAP: ${curVal} ${curUnit}`,
+                project(xStart, -R * 0.6, 0), project(xStart + capLen, -R, 0)
+            );
+        } else if (hlCone && coneLen > 0) {
+            draw3DMeasureSpan(
+                ctx,
+                project(coneStart, -dimOff, 0), project(xEnd, -dimOff, 0),
+                `▶ NOSE CONE: ${curVal} ${curUnit}`,
+                project(coneStart, -R, 0), project(xEnd, -R * 0.2, 0)
+            );
+        } else if (hlGrip && s.gripLength > 0) {
+            draw3DMeasureSpan(
+                ctx,
+                project(gripStart, -dimOff, 0), project(coneStart, -dimOff, 0),
+                `▶ GRIP: ${curVal} ${curUnit}`,
+                project(gripStart, -R, 0), project(coneStart, -R, 0)
+            );
+        } else if (/clip_proj|protrusion/.test(activeK) && s.hasClip) {
+            draw3DMeasureSpan(
+                ctx,
+                project(clipMidX, R, R * 1.4), project(clipMidX, R + s.clipProjection, R * 1.4),
+                `▶ CLIP PROJ: ${curVal} ${curUnit}`,
+                project(clipMidX, R, 0), project(clipMidX, R + s.clipProjection, 0)
+            );
+        } else if (/clip/.test(activeK) && s.hasClip) {
+            const clipDimY = R + s.clipProjection + Math.max(5, R * 0.9);
+            draw3DMeasureSpan(
+                ctx,
+                project(clipStartX, clipDimY, 0), project(clipEndX, clipDimY, 0),
+                `▶ CLIP LEN: ${curVal} ${curUnit}`,
+                project(clipStartX, R + s.clipProjection, 0), project(clipEndX, R + s.clipProjection, 0)
+            );
+        } else if (/^width|max_width/.test(activeK)) {
+            const wZ = R * 1.5;
+            draw3DMeasureSpan(
+                ctx,
+                project(clipMidX, -R, wZ), project(clipMidX, R + s.clipProjection, wZ),
+                `▶ MAX WIDTH: ${curVal} ${curUnit}`,
+                project(clipMidX, -R, 0), project(clipMidX, R + s.clipProjection, 0)
+            );
+        } else if (hlDia) {
+            // Draw glowing circular caliper ring at barrel center (x = 0)
+            ctx.save();
+            ctx.strokeStyle = '#00FF88';
+            ctx.lineWidth = 2.4;
+            ctx.shadowColor = '#00FF88';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            for (let i = 0; i <= 24; i++) {
+                const a = (i / 24) * Math.PI * 2;
+                const pt = project(0, R * 1.04 * Math.cos(a), R * 1.04 * Math.sin(a));
+                if (i === 0) ctx.moveTo(pt[0], pt[1]);
+                else ctx.lineTo(pt[0], pt[1]);
+            }
+            ctx.closePath();
+            ctx.stroke();
+            ctx.restore();
+
+            draw3DMeasureSpan(
+                ctx,
+                project(0, -R, R * 1.45), project(0, R, R * 1.45),
+                `▶ Ø ${bp3d.activeParam.toUpperCase()}: ${curVal} ${curUnit}`,
+                project(0, -R, 0), project(0, R, 0)
+            );
+        } else {
+            // Overall length span
+            draw3DMeasureSpan(
+                ctx,
+                project(xStart, -dimOff, 0), project(xEnd, -dimOff, 0),
+                `▶ LENGTH: ${curVal} ${curUnit}`,
+                project(xStart, 0, 0), project(xEnd, 0, 0)
+            );
+        }
+    }
+
+    // Crisp HUD overlay tag
+    ctx.save();
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = '#00F0FF';
+    ctx.fillText(`CYLINDRICAL SOLID // L ${formatCaliperNumber(L)}mm × Ø${formatCaliperNumber(s.diameter)}mm`, 10, 18);
+    if (activeK) {
+        ctx.fillStyle = '#00FF88';
+        ctx.fillText(`🎯 CALIPER FOCUS: ${bp3d.activeParam.toUpperCase()}`, 10, 33);
+    } else if (s.hasClip) {
+        ctx.fillStyle = '#FFB300';
+        ctx.fillText(`CLIP ${formatCaliperNumber(s.clipLength)}mm (+${formatCaliperNumber(s.clipProjection)}mm)`, 10, 33);
+    }
+    ctx.restore();
 }
 
 function updateBlueprint3D() {
@@ -5120,6 +7734,26 @@ function updateBlueprint3D() {
         ctx.textAlign = 'center';
         ctx.fillText("READY FOR 3D SPECIFICATION", W / 2, H / 2);
         ctx.restore();
+        return;
+    }
+
+    if (isTwoLegStandBlueprint()) {
+        renderTwoLegStand3D(ctx, W, H);
+        return;
+    }
+
+    if (isContourMeshBlueprint()) {
+        renderContourMesh3D(ctx, W, H);
+        return;
+    }
+
+    if (isErgonomicMouseBlueprint()) {
+        renderErgonomicMouse3D(ctx, W, H);
+        return;
+    }
+
+    if (isCylindricalBlueprint()) {
+        renderCylindricalBlueprint3D(ctx, W, H);
         return;
     }
 
@@ -5299,10 +7933,7 @@ async function buildInFusionFromBlueprint() {
 
 function copyBlueprintSpecJson() {
     const jsonStr = JSON.stringify(blueprintState, null, 2);
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(jsonStr);
-        showNotification("COPIED SPEC JSON TO CLIPBOARD");
-    }
+    copyToWindowsClipboard(jsonStr, "COPIED SPEC JSON TO CLIPBOARD");
 }
 
 function copyBlueprintPrompt() {
@@ -5315,10 +7946,7 @@ function copyBlueprintPrompt() {
         return `- ${k}: ${val} ${p.unit || 'mm'} (${p.comment || ''})`;
     }).join('\n');
     const prompt = `BUD-E BLUEPRINT SPECIFICATION // PARAMETRIC CAD REQUEST\nVerified Dimensions:\n${lines}\n\nPlease create this model in Autodesk Fusion 360 using true parametric constraints.`;
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(prompt);
-        showNotification("COPIED SPEC PROMPT FOR ANTIGRAVITY!");
-    }
+    copyToWindowsClipboard(prompt, "COPIED SPEC PROMPT FOR ANTIGRAVITY!");
 }
 
 
@@ -6123,3 +8751,724 @@ async function sendDirectToXTool() {
         showNotification("XTOOL TRIGGER ERROR (Check backend)");
     }
 }
+
+// ============================================================================
+// BUD-E v2.3.1 // SEQUENTIAL CALIPER MODE + NATIVE HID RECEIVER (BLUEPRINT & CAD)
+// ============================================================================
+
+function getSavedCaliperUnit() {
+    try {
+        const u = localStorage.getItem('bude_caliper_input_unit');
+        if (u === 'mm' || u === 'in') return u;
+    } catch (e) {}
+    return 'in'; // Default to inches (auto-converts to mm for metric Blueprint/CAD params)
+}
+
+function saveCaliperUnit(unit) {
+    try { localStorage.setItem('bude_caliper_input_unit', unit); } catch (e) {}
+}
+
+const caliperModeState = {
+    blueprint: {
+        active: false,
+        index: 0,
+        completed: false,
+        measuredKeys: {},
+        inputUnit: getSavedCaliperUnit(),
+        lastSavedBanner: ''
+    },
+    cad: {
+        active: false,
+        index: 0,
+        completed: false,
+        measuredKeys: {},
+        inputUnit: getSavedCaliperUnit(),
+        lastSavedBanner: ''
+    }
+};
+
+// Native Windows Caliper Bridge polling state (works inside iCUE WS_EX_NOACTIVATE HUD!)
+const caliperBridge = {
+    armedMode: null, // 'blueprint' | 'cad' | null
+    armed: false,
+    desktop: '',
+    lastId: 0,
+    pollTimer: null,
+    pollInFlight: false,
+    liveBuffer: ''
+};
+
+async function armCaliperReceiver(mode) {
+    disarmCaliperReceiver(false);
+    caliperBridge.armedMode = mode;
+    caliperBridge.liveBuffer = '';
+    try {
+        const res = await fetch(`${API_BASE}/caliper/arm`, { method: 'POST' });
+        const data = await res.json();
+        if (data && data.status === 'ok' && data.armed) {
+            caliperBridge.armed = true;
+            caliperBridge.desktop = data.desktop || '';
+            caliperBridge.lastId = Number(data.latest_id || 0);
+            startCaliperBridgePolling(mode);
+            updateCaliperReceiverBadge(mode);
+            return true;
+        }
+    } catch (e) {
+        console.warn('[CALIPER] Bridge arm failed (browser input fallback active):', e);
+    }
+    caliperBridge.armed = false;
+    updateCaliperReceiverBadge(mode);
+    return false;
+}
+
+function disarmCaliperReceiver(sendRequest = true) {
+    if (caliperBridge.pollTimer) {
+        clearInterval(caliperBridge.pollTimer);
+        caliperBridge.pollTimer = null;
+    }
+    const wasArmed = caliperBridge.armed || caliperBridge.armedMode !== null;
+    caliperBridge.armedMode = null;
+    caliperBridge.armed = false;
+    caliperBridge.liveBuffer = '';
+    caliperBridge.pollInFlight = false;
+
+    if (sendRequest && wasArmed) {
+        try {
+            fetch(`${API_BASE}/caliper/disarm`, { method: 'POST' }).catch(() => {});
+        } catch (e) {}
+    }
+}
+
+function startCaliperBridgePolling(mode) {
+    if (caliperBridge.pollTimer) clearInterval(caliperBridge.pollTimer);
+    caliperBridge.pollTimer = setInterval(async () => {
+        if (caliperBridge.pollInFlight) return;
+        const st = caliperModeState[mode];
+        if (!st || !st.active || st.completed || getActiveVisibleCaliperMode() !== mode) {
+            disarmCaliperReceiver(true);
+            return;
+        }
+        caliperBridge.pollInFlight = true;
+        try {
+            const res = await fetch(`${API_BASE}/caliper/poll?since=${caliperBridge.lastId}`);
+            const data = await res.json();
+            if (data && data.status === 'ok') {
+                if (data.cancel_requested) {
+                    caliperBridge.pollInFlight = false;
+                    toggleCaliperMode(mode, false);
+                    return;
+                }
+                if (!data.armed && st.active && !st.completed) {
+                    // Re-arm if watchdog timed out during a pause
+                    await fetch(`${API_BASE}/caliper/arm`, { method: 'POST' });
+                }
+                caliperBridge.armed = Boolean(data.armed);
+                if (typeof data.buffer === 'string' && data.buffer !== caliperBridge.liveBuffer) {
+                    caliperBridge.liveBuffer = data.buffer;
+                    const inp = document.getElementById(`caliper-input-${mode}`);
+                    if (inp && data.buffer.length > 0) {
+                        inp.value = data.buffer;
+                    }
+                }
+                if (Array.isArray(data.readings) && data.readings.length > 0) {
+                    for (const r of data.readings) {
+                        if (r.id > caliperBridge.lastId) {
+                            caliperBridge.lastId = r.id;
+                            caliperBridge.liveBuffer = '';
+                            if (caliperModeState[mode].active && !caliperModeState[mode].completed) {
+                                await commitCaliperReading(mode, r.raw);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e) {
+            // Silent retry
+        } finally {
+            caliperBridge.pollInFlight = false;
+        }
+    }, 160);
+}
+
+function updateCaliperReceiverBadge(mode) {
+    const el = document.getElementById(`caliper-ready-text-${mode}`);
+    if (!el) return;
+    if (caliperBridge.armed && caliperBridge.armedMode === mode) {
+        if (caliperBridge.desktop && caliperBridge.desktop.toLowerCase() !== 'default') {
+            el.innerText = '⚠️ RESTART SERVER VIA Launch_BudE_Deck.bat ON DESKTOP';
+        } else {
+            el.innerText = 'CALIPER RECEIVER ARMED — CLICK CALIPER SEND BUTTON';
+        }
+    } else {
+        el.innerText = 'READY — CLICK CALIPER SEND BUTTON OR TYPE VALUE';
+    }
+}
+
+function syncCaliperReceiverForStage(targetWidgetId) {
+    if (targetWidgetId !== 'blueprint' && caliperModeState.blueprint.active) {
+        toggleCaliperMode('blueprint', false);
+    }
+    if (targetWidgetId !== 'cad' && caliperModeState.cad.active) {
+        toggleCaliperMode('cad', false);
+    }
+}
+
+window.addEventListener('beforeunload', () => {
+    if (caliperBridge.armed || caliperBridge.armedMode) {
+        try {
+            navigator.sendBeacon(`${API_BASE}/caliper/disarm`);
+        } catch (e) {}
+    }
+});
+
+// HID Burst Detector (supports calipers that transmit digits without trailing Enter)
+const caliperHidTracker = {
+    lastKeyTime: 0,
+    intervals: [],
+    burstTimer: null
+};
+
+let _caliperAudioCtx = null;
+function playCaliperTone(type = 'step') {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!_caliperAudioCtx) _caliperAudioCtx = new AudioCtx();
+        if (_caliperAudioCtx.state === 'suspended') _caliperAudioCtx.resume();
+        const now = _caliperAudioCtx.currentTime;
+        const osc = _caliperAudioCtx.createOscillator();
+        const gain = _caliperAudioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(_caliperAudioCtx.destination);
+        if (type === 'done') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(660, now);
+            osc.frequency.setValueAtTime(990, now + 0.09);
+            gain.gain.setValueAtTime(0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+            osc.start(now);
+            osc.stop(now + 0.29);
+        } else {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(880, now);
+            gain.gain.setValueAtTime(0.07, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+            osc.start(now);
+            osc.stop(now + 0.12);
+        }
+    } catch (e) {}
+}
+
+function getCaliperItems(mode) {
+    if (mode === 'blueprint') {
+        const params = blueprintState && blueprintState.parameters ? blueprintState.parameters : {};
+        return Object.entries(params).map(([key, p]) => {
+            const val = (p && typeof p === 'object') ? (p.override !== undefined ? p.override : p.value) : p;
+            const detected = (p && typeof p === 'object') ? p.value : p;
+            const unit = (p && typeof p === 'object' && p.unit) ? p.unit : 'mm';
+            const comment = (p && typeof p === 'object' && p.comment) ? p.comment : 'Blueprint parameter';
+            return {
+                key,
+                label: key.replace(/_/g, ' ').toUpperCase(),
+                currentDisplay: `${formatCaliperNumber(val)} ${unit}`,
+                detectedDisplay: detected !== undefined ? `${formatCaliperNumber(detected)} ${unit}` : '',
+                unit,
+                comment
+            };
+        });
+    } else {
+        const list = Array.isArray(activeParameters) ? activeParameters : [];
+        return list.map(p => {
+            const unit = p.unit || 'mm';
+            return {
+                key: p.name,
+                label: String(p.name || '').replace(/_/g, ' ').toUpperCase(),
+                currentDisplay: p.expression || `${p.value ?? ''} ${unit}`.trim(),
+                detectedDisplay: '',
+                unit,
+                comment: p.comment || 'Fusion 360 user parameter'
+            };
+        });
+    }
+}
+
+function getActiveVisibleCaliperMode() {
+    const bpStage = document.getElementById('stage-blueprint');
+    if (bpStage && bpStage.classList.contains('active') && caliperModeState.blueprint.active) {
+        return 'blueprint';
+    }
+    const cadStage = document.getElementById('stage-cad');
+    if (cadStage && cadStage.classList.contains('active') && caliperModeState.cad.active) {
+        return 'cad';
+    }
+    return null;
+}
+
+function toggleCaliperMode(mode, forceState = null) {
+    const st = caliperModeState[mode];
+    if (!st) return;
+
+    const nextActive = (forceState !== null) ? Boolean(forceState) : !st.active;
+    const items = getCaliperItems(mode);
+
+    if (nextActive && items.length === 0) {
+        showNotification(mode === 'blueprint'
+            ? "NO BLUEPRINT PARAMETERS TO MEASURE YET"
+            : "NO CAD PARAMETERS LOADED — REFRESH FUSION FIRST");
+        return;
+    }
+
+    st.active = nextActive;
+    if (nextActive) {
+        st.index = 0;
+        st.completed = false;
+        st.measuredKeys = {};
+        st.lastSavedBanner = '';
+        resetCaliperHidTracker();
+    }
+
+    updateCaliperLayoutVisibility(mode);
+
+    if (nextActive) {
+        renderCaliperMode(mode);
+        armCaliperReceiver(mode);
+        showNotification(`📏 CALIPER RECEIVER ARMED (${items.length} PARAMS) — CLICK CALIPER SEND`);
+    } else {
+        disarmCaliperReceiver(true);
+        if (mode === 'blueprint') {
+            resetBlueprint3DCamera();
+            renderBlueprintParamTable();
+        } else {
+            renderParameters();
+        }
+        showNotification("CALIPER MODE EXITED — RECEIVER DISARMED");
+    }
+}
+
+function updateCaliperLayoutVisibility(mode) {
+    const st = caliperModeState[mode];
+    if (mode === 'blueprint') {
+        const panel = document.getElementById('bp-caliper-panel');
+        const tableWrap = document.getElementById('blueprint-table-scroll');
+        const btn = document.getElementById('btn-bp-caliper-mode');
+        if (panel) panel.style.display = st.active ? 'flex' : 'none';
+        if (tableWrap) tableWrap.style.display = st.active ? 'none' : '';
+        if (btn) {
+            btn.classList.toggle('active', st.active);
+            btn.innerText = st.active ? '✕ EXIT CALIPER' : '📏 CALIPER MODE';
+        }
+    } else {
+        const panel = document.getElementById('cad-caliper-panel');
+        const deck = document.getElementById('parameters-container');
+        const btn = document.getElementById('btn-cad-caliper-mode');
+        if (panel) panel.style.display = st.active ? 'flex' : 'none';
+        if (deck) deck.style.display = st.active ? 'none' : '';
+        if (btn) {
+            btn.classList.toggle('active', st.active);
+            btn.innerText = st.active ? '✕ EXIT CALIPER' : '📏 CALIPER MODE';
+        }
+    }
+}
+
+function resetCaliperHidTracker() {
+    caliperHidTracker.lastKeyTime = 0;
+    caliperHidTracker.intervals = [];
+    if (caliperHidTracker.burstTimer) {
+        clearTimeout(caliperHidTracker.burstTimer);
+        caliperHidTracker.burstTimer = null;
+    }
+}
+
+function focusCaliperInput(mode) {
+    setTimeout(() => {
+        const inp = document.getElementById(`caliper-input-${mode}`);
+        if (inp) {
+            inp.focus();
+            inp.select();
+        }
+    }, 30);
+}
+
+function renderCaliperMode(mode) {
+    const st = caliperModeState[mode];
+    const panel = document.getElementById(mode === 'blueprint' ? 'bp-caliper-panel' : 'cad-caliper-panel');
+    if (!panel || !st.active) return;
+
+    const items = getCaliperItems(mode);
+    if (items.length === 0) {
+        panel.innerHTML = `
+            <div class="caliper-empty-state">
+                <div>NO PARAMETERS AVAILABLE TO MEASURE</div>
+                <button class="cyber-mini-btn" onclick="toggleCaliperMode('${mode}', false)">EXIT CALIPER MODE</button>
+            </div>
+        `;
+        return;
+    }
+
+    if (st.index >= items.length) {
+        st.index = items.length - 1;
+    }
+
+    const measuredCount = Object.keys(st.measuredKeys).length;
+    const pct = st.completed ? 100 : Math.round(((st.index) / items.length) * 100);
+
+    // Queue chips strip
+    const chipsHtml = items.map((item, idx) => {
+        const isDone = st.measuredKeys[item.key] !== undefined;
+        const isCurrent = !st.completed && idx === st.index;
+        const cls = isCurrent ? 'current' : (isDone ? 'done' : 'pending');
+        const valTag = isDone ? `: ${st.measuredKeys[item.key]}` : '';
+        return `
+            <button type="button" class="caliper-chip ${cls}" onclick="jumpCaliperIndex('${mode}', ${idx})">
+                <span class="chip-mark">${isCurrent ? '▶' : (isDone ? '✓' : (idx + 1))}</span>
+                <span>${escapeHtml(item.key)}${escapeHtml(valTag)}</span>
+            </button>
+        `;
+    }).join('');
+
+    if (st.completed) {
+        if (mode === 'blueprint') {
+            resetBlueprint3DCamera();
+        }
+        const summaryRows = items.map(item => {
+            const measured = st.measuredKeys[item.key];
+            return `
+                <div class="caliper-summary-row" onclick="jumpCaliperIndex('${mode}', ${items.indexOf(item)})" title="Tap to re-measure">
+                    <span class="sum-key">${escapeHtml(item.key)}</span>
+                    <span class="sum-val ${measured !== undefined ? 'measured' : ''}">
+                        ${measured !== undefined ? `✓ ${escapeHtml(measured)}` : escapeHtml(item.currentDisplay)}
+                    </span>
+                </div>
+            `;
+        }).join('');
+
+        panel.innerHTML = `
+            <div class="caliper-topbar">
+                <span class="caliper-step-badge done">✓ ALL ${items.length} PARAMETERS COMPLETE</span>
+                <span class="caliper-measured-count">${measuredCount}/${items.length} CAPTURED</span>
+            </div>
+            <div class="caliper-progress-track">
+                <div class="caliper-progress-fill done" style="width:100%;"></div>
+            </div>
+            <div class="caliper-complete-card">
+                <div class="caliper-complete-title">✓ CALIPER SEQUENCE COMPLETE</div>
+                <div class="caliper-complete-sub">Tap any parameter below to re-measure, or return to the full list.</div>
+                <div class="caliper-summary-list">${summaryRows}</div>
+                <div class="caliper-controls-row">
+                    <button type="button" class="cyber-mini-btn" onclick="restartCaliperSequence('${mode}')">🔁 MEASURE AGAIN</button>
+                    <button type="button" class="cyber-action-btn btn-bambu" onclick="toggleCaliperMode('${mode}', false)">✓ DONE — SHOW ALL</button>
+                </div>
+            </div>
+        `;
+        return;
+    }
+
+    const cur = items[st.index];
+    if (mode === 'blueprint' && cur && cur.key) {
+        focusBlueprint3DOnParam(cur.key);
+    }
+    const nextItem = (st.index + 1 < items.length) ? items[st.index + 1] : null;
+    const unitMismatch = (cur.unit === 'mm' && st.inputUnit === 'in') || (cur.unit === 'in' && st.inputUnit === 'mm');
+    const unitHint = unitMismatch
+        ? `AUTO-CONVERT: ${st.inputUnit.toUpperCase()} → ${cur.unit.toUpperCase()}`
+        : `CALIPER INPUT: ${st.inputUnit.toUpperCase()}`;
+
+    panel.innerHTML = `
+        <div class="caliper-topbar">
+            <span class="caliper-step-badge">MEASUREMENT ${st.index + 1} OF ${items.length}</span>
+            <button type="button" class="cyber-mini-btn caliper-unit-btn ${unitMismatch ? 'converting' : ''}"
+                    onclick="toggleCaliperInputUnit('${mode}')"
+                    title="Switch your physical calipers output unit between mm and inches">
+                📐 ${unitHint}
+            </button>
+        </div>
+
+        <div class="caliper-progress-track">
+            <div class="caliper-progress-fill" style="width:${Math.max(4, pct)}%;"></div>
+        </div>
+
+        ${st.lastSavedBanner ? `<div class="caliper-saved-toast">${escapeHtml(st.lastSavedBanner)}</div>` : ''}
+
+        <div class="caliper-spotlight" onclick="focusCaliperInput('${mode}')">
+            <div class="caliper-param-label">${escapeHtml(cur.label)}</div>
+            <div class="caliper-param-key">${escapeHtml(cur.key)}</div>
+            <div class="caliper-param-comment">${escapeHtml(cur.comment)}</div>
+
+            <div class="caliper-current-pill">
+                <span>CURRENT VALUE:</span>
+                <strong>${escapeHtml(cur.currentDisplay)}</strong>
+            </div>
+
+            <div class="caliper-capture-wrap">
+                <div class="caliper-ready-indicator">
+                    <span class="caliper-pulse-dot"></span>
+                    <span id="caliper-ready-text-${mode}">${(caliperBridge.armed && caliperBridge.armedMode === mode) ? 'CALIPER RECEIVER ARMED — CLICK CALIPER SEND BUTTON' : 'READY — CLICK CALIPER SEND BUTTON'}</span>
+                </div>
+                <div class="caliper-input-row">
+                    <input type="text"
+                           inputmode="decimal"
+                           autocomplete="off"
+                           spellcheck="false"
+                           id="caliper-input-${mode}"
+                           class="caliper-capture-input"
+                           placeholder="Waiting for calipers..."
+                           onkeydown="onCaliperInputKeydown(event, '${mode}')"
+                           oninput="onCaliperInputChanged(event, '${mode}')" />
+                    <span class="caliper-input-unit">${escapeHtml(st.inputUnit)}</span>
+                </div>
+            </div>
+
+            ${nextItem ? `<div class="caliper-up-next">UP NEXT → <strong>${escapeHtml(nextItem.key)}</strong> (${escapeHtml(nextItem.currentDisplay)})</div>` : `<div class="caliper-up-next final">FINAL MEASUREMENT IN SEQUENCE</div>`}
+        </div>
+
+        <div class="caliper-controls-row">
+            <button type="button" class="cyber-mini-btn" onclick="stepCaliperIndex('${mode}', -1)" ${st.index === 0 ? 'disabled' : ''}>◀ PREV</button>
+            <button type="button" class="cyber-mini-btn" onclick="stepCaliperIndex('${mode}', 1)">⏭ SKIP</button>
+            <button type="button" class="cyber-action-btn btn-bambu caliper-commit-btn" onclick="commitCaliperFromInput('${mode}')">✓ SAVE &amp; NEXT</button>
+        </div>
+
+        <div class="caliper-queue-strip">${chipsHtml}</div>
+    `;
+
+    focusCaliperInput(mode);
+}
+
+function toggleCaliperInputUnit(mode) {
+    const st = caliperModeState[mode];
+    if (!st) return;
+    const nextUnit = (st.inputUnit === 'mm') ? 'in' : 'mm';
+    caliperModeState.blueprint.inputUnit = nextUnit;
+    caliperModeState.cad.inputUnit = nextUnit;
+    saveCaliperUnit(nextUnit);
+    renderCaliperMode(mode);
+    showNotification(`CALIPER INPUT UNIT SET TO ${nextUnit.toUpperCase()}`);
+}
+
+function stepCaliperIndex(mode, delta) {
+    const st = caliperModeState[mode];
+    const items = getCaliperItems(mode);
+    if (!st || items.length === 0) return;
+
+    resetCaliperHidTracker();
+    st.lastSavedBanner = '';
+    const nextIdx = st.index + delta;
+    if (nextIdx < 0) {
+        st.index = 0;
+        st.completed = false;
+    } else if (nextIdx >= items.length) {
+        st.completed = true;
+        disarmCaliperReceiver(true);
+        playCaliperTone('done');
+    } else {
+        st.index = nextIdx;
+        st.completed = false;
+        if (!caliperBridge.armed) armCaliperReceiver(mode);
+    }
+    renderCaliperMode(mode);
+}
+
+function jumpCaliperIndex(mode, idx) {
+    const st = caliperModeState[mode];
+    const items = getCaliperItems(mode);
+    if (!st || idx < 0 || idx >= items.length) return;
+    resetCaliperHidTracker();
+    st.index = idx;
+    st.completed = false;
+    st.lastSavedBanner = '';
+    if (!caliperBridge.armed) armCaliperReceiver(mode);
+    renderCaliperMode(mode);
+}
+
+function restartCaliperSequence(mode) {
+    const st = caliperModeState[mode];
+    if (!st) return;
+    resetCaliperHidTracker();
+    st.index = 0;
+    st.completed = false;
+    st.measuredKeys = {};
+    st.lastSavedBanner = '';
+    armCaliperReceiver(mode);
+    renderCaliperMode(mode);
+}
+
+function parseCaliperRawValue(rawText) {
+    if (rawText === null || rawText === undefined) return null;
+    const cleaned = String(rawText).trim();
+    if (!cleaned) return null;
+    // Extract numeric portion (handles "+10.62 mm", "0.418in", "144.80\r\n", etc.)
+    const match = cleaned.match(/-?\d+(?:\.\d+)?/);
+    if (!match) return null;
+    const num = parseFloat(match[0]);
+    if (isNaN(num)) return null;
+
+    // Detect explicit unit suffix if caliper transmits one
+    let explicitUnit = null;
+    if (/\bin\b|\"/i.test(cleaned)) explicitUnit = 'in';
+    else if (/\bmm\b/i.test(cleaned)) explicitUnit = 'mm';
+
+    return { num, explicitUnit };
+}
+
+function onCaliperInputKeydown(event, mode) {
+    if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        resetCaliperHidTracker();
+        commitCaliperFromInput(mode);
+        return;
+    }
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        toggleCaliperMode(mode, false);
+        return;
+    }
+    // Track HID typing cadence for calipers that don't append Enter/Tab
+    if (/^[0-9.\-+\s]$/.test(event.key)) {
+        const now = performance.now();
+        if (caliperHidTracker.lastKeyTime > 0) {
+            const dt = now - caliperHidTracker.lastKeyTime;
+            if (dt < 500) caliperHidTracker.intervals.push(dt);
+            else caliperHidTracker.intervals = [];
+        }
+        caliperHidTracker.lastKeyTime = now;
+    }
+}
+
+function onCaliperInputChanged(event, mode) {
+    const val = (event.target && event.target.value) ? event.target.value : '';
+    if (caliperHidTracker.burstTimer) {
+        clearTimeout(caliperHidTracker.burstTimer);
+        caliperHidTracker.burstTimer = null;
+    }
+
+    // If a newline snuck in via paste/HID, commit immediately
+    if (/[\r\n]/.test(val)) {
+        resetCaliperHidTracker();
+        commitCaliperReading(mode, val);
+        return;
+    }
+
+    // Smart HID burst auto-commit: if >= 3 chars arrived rapidly (< 85ms avg per keystroke,
+    // typical of USB/BT HID calipers transmitting ~10-40ms per char) without Enter, auto-advance after 380ms idle.
+    const intervals = caliperHidTracker.intervals;
+    if (val.trim().length >= 3 && intervals.length >= 2) {
+        const maxDt = Math.max(...intervals);
+        const avgDt = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+        if (avgDt < 80 && maxDt < 140) {
+            caliperHidTracker.burstTimer = setTimeout(() => {
+                const inp = document.getElementById(`caliper-input-${mode}`);
+                if (inp && inp.value.trim().length >= 2) {
+                    resetCaliperHidTracker();
+                    commitCaliperReading(mode, inp.value);
+                }
+            }, 380);
+        }
+    }
+}
+
+function commitCaliperFromInput(mode) {
+    const inp = document.getElementById(`caliper-input-${mode}`);
+    if (!inp) return;
+    const raw = inp.value;
+    if (!raw.trim()) {
+        // Empty press on SAVE & NEXT acts as a nudge
+        showNotification("PRESS CALIPER SEND BUTTON OR ENTER A NUMBER");
+        focusCaliperInput(mode);
+        return;
+    }
+    commitCaliperReading(mode, raw);
+}
+
+async function commitCaliperReading(mode, rawText) {
+    const st = caliperModeState[mode];
+    const items = getCaliperItems(mode);
+    if (!st || !st.active || st.completed || items.length === 0) return;
+
+    const parsed = parseCaliperRawValue(rawText);
+    if (!parsed) {
+        showNotification("⚠️ INVALID MEASUREMENT — TRY AGAIN");
+        const inp = document.getElementById(`caliper-input-${mode}`);
+        if (inp) { inp.value = ''; inp.focus(); }
+        return;
+    }
+
+    const cur = items[st.index];
+    const srcUnit = parsed.explicitUnit || st.inputUnit || 'mm';
+    const targetUnit = (cur.unit || 'mm').toLowerCase();
+
+    let finalVal = parsed.num;
+    if (srcUnit === 'in' && targetUnit === 'mm') {
+        finalVal = finalVal * 25.4;
+    } else if (srcUnit === 'mm' && targetUnit === 'in') {
+        finalVal = finalVal / 25.4;
+    }
+    finalVal = Math.round(finalVal * 100) / 100;
+    const formatted = formatCaliperNumber(finalVal);
+    const displayVal = `${formatted} ${cur.unit}`;
+
+    // Save into Blueprint or CAD state
+    if (mode === 'blueprint') {
+        if (blueprintState.parameters && blueprintState.parameters[cur.key]) {
+            blueprintState.parameters[cur.key].override = finalVal;
+            renderBlueprintSVG();
+            updateBlueprint3D();
+            const statusEl = document.getElementById('blueprint-status-text');
+            if (statusEl) statusEl.innerText = `CALIPER CAPTURED: ${cur.key} = ${displayVal}`;
+            syncBlueprintOverridesToServer();
+        }
+    } else {
+        const expr = `${formatted} ${cur.unit}`.trim();
+        const param = activeParameters.find(p => p.name === cur.key);
+        if (param) param.expression = expr;
+        commitParamChange(cur.key, expr, cur.unit);
+    }
+
+    st.measuredKeys[cur.key] = displayVal;
+    const convNote = (srcUnit !== targetUnit) ? ` (${parsed.num} ${srcUnit})` : '';
+    st.lastSavedBanner = `✓ SAVED ${cur.key} = ${displayVal}${convNote}`;
+
+    // Advance automatically to next measurement
+    if (st.index + 1 < items.length) {
+        st.index += 1;
+        playCaliperTone('step');
+        showNotification(`✓ ${cur.key} = ${displayVal} → NEXT: ${items[st.index].key}`);
+    } else {
+        st.completed = true;
+        disarmCaliperReceiver(true);
+        playCaliperTone('done');
+        showNotification(`✓ ALL ${items.length} PARAMETERS MEASURED — RECEIVER DISARMED!`);
+    }
+
+    renderCaliperMode(mode);
+}
+
+// Global keydown safety net: if Caliper Mode is open on the active stage and focus slipped off the input,
+// route caliper HID keystrokes directly back into the caliper input without losing the first digit!
+window.addEventListener('keydown', (e) => {
+    const activeMode = getActiveVisibleCaliperMode();
+    if (!activeMode) return;
+    const st = caliperModeState[activeMode];
+    if (!st || st.completed) return;
+
+    // Ignore shortcuts with Ctrl/Alt/Meta or when a modal is open
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (document.querySelector('.modal-overlay.open')) return;
+
+    const inp = document.getElementById(`caliper-input-${activeMode}`);
+    if (!inp) return;
+
+    if (document.activeElement !== inp) {
+        const tag = document.activeElement ? document.activeElement.tagName : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+        if (/^[0-9.\-+]$/.test(e.key)) {
+            e.preventDefault();
+            inp.focus();
+            inp.value += e.key;
+            onCaliperInputKeydown(e, activeMode);
+            onCaliperInputChanged({ target: inp }, activeMode);
+        } else if (e.key === 'Enter' && inp.value.trim().length > 0) {
+            e.preventDefault();
+            commitCaliperFromInput(activeMode);
+        }
+    }
+});

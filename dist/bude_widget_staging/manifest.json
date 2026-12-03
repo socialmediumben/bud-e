@@ -1,0 +1,34 @@
+{
+  "author": "Bud-E Cybernetic Workshop",
+  "id": "com.bude.workshopdeck",
+  "name": "Bud-E CAD & Blueprint",
+  "description": "Parametric CAD Blueprint, Desk Camera Vision, and Fabrication Co-Pilot",
+  "version": "1.0.0",
+  "preview_icon": "resources/icon.png",
+  "min_framework_version": "1.0.0",
+  "min_app_version": "5.40",
+  "os": [
+    {
+      "platform": "windows"
+    }
+  ],
+  "supported_devices": [
+    {
+      "type": "dashboard_lcd",
+      "features": [
+        "sensor-screen"
+      ]
+    }
+  ],
+  "interactive": true,
+  "permissions": [
+    {
+      "type": "url",
+      "url": "http://127.0.0.1:8080/*"
+    },
+    {
+      "type": "url",
+      "url": "https://127.0.0.1:8443/*"
+    }
+  ]
+}

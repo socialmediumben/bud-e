@@ -3996,26 +3996,17 @@ body.cyber-body {
 }
 
 .blueprint-container {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    grid-template-rows: 1fr 1.15fr;
+    grid-template-areas:
+        "drawing2d preview3d"
+        "drawing2d paramtable";
     flex: 1;
     gap: 12px;
     padding: 10px;
     overflow: hidden;
-}
-
-.blueprint-left-col {
-    flex: 1.2;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-
-.blueprint-right-col {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
+    min-height: 0;
 }
 
 .blueprint-drawing-card, .blueprint-3d-card, .blueprint-table-card {
@@ -4025,20 +4016,22 @@ body.cyber-body {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    min-width: 0;
+    min-height: 0;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 .blueprint-drawing-card {
-    flex: 1;
+    grid-area: drawing2d;
 }
 
 .blueprint-3d-card {
-    flex: 1;
-    min-height: 160px;
+    grid-area: preview3d;
+    min-height: 180px;
 }
 
 .blueprint-table-card {
-    flex: 1.2;
+    grid-area: paramtable;
     min-height: 200px;
 }
 
@@ -4046,9 +4039,97 @@ body.cyber-body {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
     padding: 6px 10px;
     background: rgba(0, 240, 255, 0.08);
     border-bottom: 1px solid rgba(0, 240, 255, 0.15);
+}
+
+.blueprint-markup-toggles {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+/* Portrait / Narrow Screen Stacked Layout: [2: 3D Solid] -> [1: 2D Ortho] -> [3: Param Table] */
+.deck-container.portrait-mode .blueprint-container {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(320px, 1.05fr) minmax(350px, 1.15fr) minmax(280px, 1.15fr);
+    grid-template-areas:
+        "preview3d"
+        "drawing2d"
+        "paramtable";
+    overflow-y: auto;
+    overflow-x: hidden;
+    gap: 10px;
+    padding: 8px;
+}
+
+.deck-container.portrait-mode #stage-blueprint .stage-header,
+.deck-container.portrait-mode .blueprint-footer-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+}
+
+.deck-container.portrait-mode #stage-blueprint .stage-header-actions,
+.deck-container.portrait-mode .blueprint-footer-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.deck-container.portrait-mode .blueprint-table {
+    font-size: 12px;
+}
+
+.deck-container.portrait-mode .blueprint-override-input {
+    width: 72px;
+    font-size: 12px;
+    padding: 4px 5px;
+}
+
+@media (max-width: 960px) {
+    .blueprint-container {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(320px, 1.05fr) minmax(350px, 1.15fr) minmax(280px, 1.15fr);
+        grid-template-areas:
+            "preview3d"
+            "drawing2d"
+            "paramtable";
+        overflow-y: auto;
+        overflow-x: hidden;
+        gap: 10px;
+        padding: 8px;
+    }
+
+    #stage-blueprint .stage-header,
+    .blueprint-footer-bar {
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 6px 8px;
+    }
+
+    #stage-blueprint .stage-header-actions,
+    .blueprint-footer-actions {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .blueprint-markup-toggles {
+        margin-left: 0;
+    }
+
+    .blueprint-table {
+        font-size: 12px;
+    }
+
+    .blueprint-override-input {
+        width: 72px;
+        font-size: 12px;
+        padding: 4px 5px;
+    }
 }
 
 .blueprint-card-title {
@@ -4277,4 +4358,1188 @@ body.cyber-body {
 .btn-direct-xtool:hover {
     background: linear-gradient(135deg, rgba(255, 45, 85, 0.4), rgba(255, 45, 85, 0.2)) !important;
     box-shadow: 0 0 16px rgba(255, 45, 85, 0.6) !important;
+}
+
+
+/* ==========================================================================
+   BUD-E v2.1.0 // FULL-SCREEN PORTRAIT HUD MOBILE-APP OVERHAUL (720x2560)
+   150% Typography Scale, Enlarged Top Touch Targets, Compact Bottom Toolbars
+   ========================================================================== */
+
+/* Shared Desk Cam PTZ & Multi-View Structure */
+.cam-ptz-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 14px;
+    background: rgba(4, 12, 28, 0.92);
+    border-bottom: 1px solid var(--border-cyan-dim);
+}
+
+.cam-zoom-toolbar,
+.cam-pan-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.multiview-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+/* Portrait HUD Mode (Active automatically on vertical 720x2560 Corsair Xeneon Edge) */
+.deck-container.portrait-mode {
+    padding: 8px 10px;
+    font-size: 22px;
+}
+
+/* 1. TOP HUD HEADER — Larger text & generous tap targets at top reach */
+.deck-container.portrait-mode .hud-header {
+    height: auto;
+    min-height: 70px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    margin-bottom: 10px;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.deck-container.portrait-mode .mascot-hologram {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+}
+
+.deck-container.portrait-mode .mascot-icon {
+    font-size: 26px;
+}
+
+.deck-container.portrait-mode .system-id {
+    font-size: 20px;
+    letter-spacing: 1.5px;
+}
+
+.deck-container.portrait-mode .sub-id {
+    font-size: 13px;
+}
+
+.deck-container.portrait-mode .workspace-breadcrumb {
+    font-size: 18px;
+    padding: 6px 14px;
+    border-radius: 10px;
+}
+
+.deck-container.portrait-mode .clock-display {
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .hud-header .cyber-mini-btn {
+    min-height: 46px;
+    font-size: 15px;
+    padding: 8px 14px;
+    border-radius: 10px;
+}
+
+/* 2. STAGE HEADERS & TOP-AREA BUTTONS — Mobile-app style, big reach targets */
+.deck-container.portrait-mode .stage-view {
+    border-radius: 14px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.deck-container.portrait-mode .stage-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px 16px;
+    height: auto;
+    min-height: 76px;
+}
+
+.deck-container.portrait-mode .stage-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.deck-container.portrait-mode .stage-icon {
+    font-size: 26px;
+}
+
+.deck-container.portrait-mode .stage-title {
+    font-size: 21px;
+    letter-spacing: 1.2px;
+}
+
+.deck-container.portrait-mode .live-pill {
+    font-size: 13px;
+    padding: 5px 12px;
+    border-radius: 20px;
+}
+
+.deck-container.portrait-mode .stage-header-actions,
+.deck-container.portrait-mode .stage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+}
+
+.deck-container.portrait-mode .stage-header-actions .cyber-mini-btn,
+.deck-container.portrait-mode .stage-actions .cyber-mini-btn,
+.deck-container.portrait-mode .stage-header-actions .cyber-select-mini {
+    flex: 1 1 auto;
+    min-height: 50px;
+    font-size: 16px;
+    font-weight: 700;
+    padding: 10px 14px;
+    border-radius: 10px;
+}
+
+.deck-container.portrait-mode .stage-header-actions .cyber-action-btn,
+.deck-container.portrait-mode .stage-actions .cyber-action-btn {
+    flex: 1 1 100%;
+    min-height: 56px;
+    font-size: 18px;
+    border-radius: 12px;
+}
+
+/* Global Mobile-App Touch Controls (~150% scale) */
+.deck-container.portrait-mode .cyber-mini-btn {
+    min-height: 46px;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 8px 14px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.deck-container.portrait-mode .cyber-mini-btn:active,
+.deck-container.portrait-mode .cyber-action-btn:active {
+    transform: scale(0.97);
+}
+
+.deck-container.portrait-mode .cyber-action-btn {
+    min-height: 58px;
+    font-size: 18px;
+    font-weight: 800;
+    padding: 12px 18px;
+    border-radius: 12px;
+    gap: 10px;
+}
+
+.deck-container.portrait-mode .cyber-action-btn .action-icon {
+    font-size: 24px;
+}
+
+.deck-container.portrait-mode .cyber-select-mini,
+.deck-container.portrait-mode .cyber-select,
+.deck-container.portrait-mode .cyber-input {
+    min-height: 48px;
+    font-size: 17px;
+    padding: 10px 14px;
+    border-radius: 10px;
+}
+
+.deck-container.portrait-mode .empty-state {
+    font-size: 20px;
+    padding: 32px 20px;
+    line-height: 1.5;
+}
+
+/* 3. DESK CAM MODULE — Clean Mobile Camera & Annotation App */
+.deck-container.portrait-mode .cam-ptz-bar {
+    padding: 12px 14px;
+    gap: 10px;
+}
+
+.deck-container.portrait-mode .cam-zoom-toolbar,
+.deck-container.portrait-mode .cam-pan-toolbar {
+    width: 100%;
+    justify-content: space-between;
+}
+
+.deck-container.portrait-mode .zoom-lbl {
+    font-size: 16px;
+    font-weight: 800;
+}
+
+.deck-container.portrait-mode .zoom-readout {
+    font-size: 19px;
+    min-width: 60px;
+    text-align: center;
+    font-weight: 800;
+}
+
+.deck-container.portrait-mode .cam-zoom-toolbar .cyber-mini-btn,
+.deck-container.portrait-mode .cam-pan-toolbar .cam-pan-btn {
+    flex: 1;
+    min-height: 50px;
+    font-size: 18px;
+}
+
+.deck-container.portrait-mode .cam-multiview-bar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px 14px;
+    gap: 8px;
+}
+
+.deck-container.portrait-mode .multiview-title {
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+.deck-container.portrait-mode .badge-count {
+    font-size: 15px;
+}
+
+.deck-container.portrait-mode .multiview-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    width: 100%;
+}
+
+.deck-container.portrait-mode .mview-tab-btn {
+    min-height: 68px;
+    padding: 8px 6px;
+    border-radius: 10px;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.deck-container.portrait-mode .mview-icon {
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .mview-text {
+    font-size: 15px;
+    font-weight: 800;
+}
+
+.deck-container.portrait-mode .mview-badge {
+    font-size: 12px;
+    padding: 2px 8px;
+}
+
+.deck-container.portrait-mode .desk-cam-viewport-wrap {
+    flex: 1 1 480px;
+    min-height: 420px;
+}
+
+.deck-container.portrait-mode .cam-status-pill {
+    font-size: 14px;
+    padding: 6px 14px;
+}
+
+.deck-container.portrait-mode .cam-controls-bar {
+    padding: 12px 14px;
+}
+
+.deck-container.portrait-mode #cam-live-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    width: 100%;
+}
+
+.deck-container.portrait-mode #cam-live-controls .btn-bambu {
+    grid-column: 1 / -1;
+    min-height: 66px;
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .cam-ctrl-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+}
+
+.deck-container.portrait-mode .cam-ctrl-row .cyber-mini-btn {
+    flex: 1 1 auto;
+    min-height: 48px;
+    font-size: 15px;
+}
+
+.deck-container.portrait-mode .cam-ctrl-row.action-row .cyber-action-btn {
+    flex: 1 1 45%;
+    min-height: 60px;
+    font-size: 17px;
+}
+
+.deck-container.portrait-mode #btn-send-cam-agy {
+    flex: 1 1 100%;
+    min-height: 66px;
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .markup-color-picker {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 12px;
+}
+
+.deck-container.portrait-mode .color-dot {
+    width: 34px;
+    height: 34px;
+}
+
+/* 4. BLUEPRINT MODULE — 150% Crisp Spec Readouts & Touch Markup */
+.deck-container.portrait-mode .blueprint-container {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(420px, 1fr) minmax(460px, 1.1fr) auto;
+    gap: 14px;
+    padding: 12px;
+}
+
+.deck-container.portrait-mode .bp-panel-header,
+.deck-container.portrait-mode .bp-card-header {
+    font-size: 17px;
+    padding: 12px 14px;
+}
+
+.deck-container.portrait-mode .blueprint-param-table {
+    font-size: 17px;
+}
+
+.deck-container.portrait-mode .blueprint-param-table th {
+    font-size: 15px;
+    padding: 10px 8px;
+}
+
+.deck-container.portrait-mode .blueprint-param-table td {
+    font-size: 17px;
+    padding: 12px 8px;
+}
+
+.deck-container.portrait-mode .bp-param-input,
+.deck-container.portrait-mode .blueprint-param-table input {
+    min-height: 44px;
+    font-size: 18px;
+    padding: 6px 10px;
+}
+
+/* 5. CAD PARAMETERS MODULE — Phone-App Sliders & Stacked Fabrication CTAs */
+.deck-container.portrait-mode .cad-info-banner {
+    padding: 12px 16px;
+    font-size: 17px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.deck-container.portrait-mode .parameters-deck {
+    padding: 12px;
+    gap: 14px;
+}
+
+.deck-container.portrait-mode .param-card,
+.deck-container.portrait-mode .parameter-row {
+    padding: 16px;
+    border-radius: 12px;
+}
+
+.deck-container.portrait-mode .param-name,
+.deck-container.portrait-mode .param-label {
+    font-size: 19px;
+}
+
+.deck-container.portrait-mode .param-val,
+.deck-container.portrait-mode .param-value {
+    font-size: 22px;
+}
+
+.deck-container.portrait-mode .param-comment {
+    font-size: 15px;
+}
+
+.deck-container.portrait-mode .fab-dispatch-bar {
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
+}
+
+.deck-container.portrait-mode .fab-dispatch-bar .cyber-action-btn {
+    min-height: 68px;
+}
+
+.deck-container.portrait-mode .fab-dispatch-bar .main-label {
+    font-size: 19px;
+}
+
+.deck-container.portrait-mode .fab-dispatch-bar .sub-label {
+    font-size: 14px;
+}
+
+/* 6. 3D VIEWPORT MODULE — Tall Preview + 2x2 Big Orientation Grid */
+.deck-container.portrait-mode .viewport-preview-wrap {
+    flex: 1;
+    min-height: 480px;
+}
+
+.deck-container.portrait-mode .camera-presets-bar {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    padding: 14px;
+}
+
+.deck-container.portrait-mode .camera-presets-bar .bar-lbl {
+    grid-column: 1 / -1;
+    font-size: 16px;
+}
+
+.deck-container.portrait-mode .camera-presets-bar .cyber-mini-btn {
+    min-height: 56px;
+    font-size: 17px;
+}
+
+/* 7. CALCULATOR MODULE — Full Phone Calculator Feel */
+.deck-container.portrait-mode .calc-container {
+    padding: 14px;
+    gap: 14px;
+    max-width: 100%;
+}
+
+.deck-container.portrait-mode .calc-display {
+    padding: 20px 18px;
+    border-radius: 14px;
+}
+
+.deck-container.portrait-mode .calc-history {
+    font-size: 18px;
+}
+
+.deck-container.portrait-mode .calc-main-num {
+    font-size: 52px;
+}
+
+.deck-container.portrait-mode .unit-conv-ribbon {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+}
+
+.deck-container.portrait-mode .conv-btn {
+    min-height: 54px;
+    font-size: 18px;
+    border-radius: 10px;
+}
+
+.deck-container.portrait-mode .fraction-ribbon {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+}
+
+.deck-container.portrait-mode .frac-btn {
+    min-height: 54px;
+    font-size: 18px;
+    border-radius: 10px;
+}
+
+.deck-container.portrait-mode .calc-keypad {
+    gap: 10px;
+}
+
+.deck-container.portrait-mode .c-key {
+    min-height: 76px;
+    font-size: 28px;
+    border-radius: 12px;
+}
+
+.deck-container.portrait-mode .c-key.k-send {
+    font-size: 18px;
+}
+
+.deck-container.portrait-mode .tap-drill-bar {
+    padding: 12px;
+    gap: 10px;
+}
+
+.deck-container.portrait-mode .tap-drill-bar .bar-lbl {
+    font-size: 16px;
+}
+
+.deck-container.portrait-mode .tap-chip {
+    flex: 1;
+    min-height: 50px;
+    font-size: 18px;
+    border-radius: 10px;
+}
+
+/* 8. ASSISTANT, SETTINGS & CONFIGURE — Single-Column Mobile App Cards */
+.deck-container.portrait-mode .assistant-hub-container,
+.deck-container.portrait-mode .settings-card-container,
+.deck-container.portrait-mode .config-stage-body {
+    padding: 14px;
+    gap: 16px;
+    display: flex;
+    flex-direction: column;
+}
+
+.deck-container.portrait-mode .assistant-status-card,
+.deck-container.portrait-mode .settings-section-card {
+    padding: 18px;
+    border-radius: 14px;
+}
+
+.deck-container.portrait-mode .assistant-title-text,
+.deck-container.portrait-mode .section-card-title {
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .assistant-desc-text,
+.deck-container.portrait-mode .config-instructions {
+    font-size: 17px;
+    line-height: 1.5;
+}
+
+.deck-container.portrait-mode .assistant-actions-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.deck-container.portrait-mode .assistant-action-card {
+    min-height: 96px;
+    padding: 18px;
+    border-radius: 14px;
+    gap: 16px;
+}
+
+.deck-container.portrait-mode .action-card-icon {
+    font-size: 34px;
+}
+
+.deck-container.portrait-mode .action-card-title {
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .action-card-subtitle {
+    font-size: 15px;
+    line-height: 1.4;
+}
+
+.deck-container.portrait-mode .handoff-preview-box summary {
+    font-size: 18px;
+    padding: 14px;
+}
+
+.deck-container.portrait-mode .handoff-preview-content {
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.deck-container.portrait-mode .form-group label {
+    font-size: 16px;
+    margin-bottom: 6px;
+}
+
+.deck-container.portrait-mode .form-hint {
+    font-size: 14px;
+}
+
+.deck-container.portrait-mode .form-row-dual {
+    flex-direction: column;
+    gap: 14px;
+}
+
+/* 9. MODALS — Full-Width Portrait Sheet */
+.deck-container.portrait-mode ~ .modal-overlay .cyber-modal {
+    width: 94vw;
+    max-width: 680px;
+    border-radius: 16px;
+}
+
+/* 10. BOTTOM TOOLBARS — Keep clean & comfortable near hand reach */
+.deck-container.portrait-mode .sub-widget-bar {
+    min-height: 46px;
+    padding: 6px 8px;
+    gap: 6px;
+}
+
+.deck-container.portrait-mode .widget-tab-btn {
+    font-size: 14px;
+    padding: 8px 10px;
+    border-radius: 8px;
+}
+
+.deck-container.portrait-mode .main-module-bar {
+    padding: 8px 10px;
+    gap: 8px;
+}
+
+.deck-container.portrait-mode .module-tab-btn {
+    font-size: 16px;
+    padding: 10px 12px;
+    border-radius: 10px;
+}
+
+.deck-container.portrait-mode .hud-footer {
+    font-size: 13px;
+    padding: 6px 12px;
+}
+
+
+/* ==========================================================================
+   BUD-E v2.2.0 // COMPACT BLUEPRINT SEND ROW, FULL-WIDTH CAM SELECT, WEIGHT CALC
+   ========================================================================== */
+
+/* Blueprint Footer: 3 Send Buttons Side-by-Side in One Row */
+.blueprint-footer-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    flex-shrink: 0;
+}
+
+.blueprint-footer-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+}
+
+.blueprint-copy-row {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    width: 100%;
+}
+
+.blueprint-send-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    width: 100%;
+}
+
+.blueprint-send-row .cyber-action-btn {
+    width: 100%;
+    min-width: 0;
+    padding: 10px 8px;
+    justify-content: center;
+    white-space: nowrap;
+}
+
+.deck-container.portrait-mode .blueprint-status-text {
+    font-size: 14px;
+}
+
+.deck-container.portrait-mode .blueprint-copy-row .cyber-mini-btn {
+    min-height: 44px;
+    font-size: 14px;
+}
+
+.deck-container.portrait-mode .blueprint-send-row .cyber-action-btn {
+    min-height: 54px;
+    font-size: 17px;
+    gap: 6px;
+}
+
+.deck-container.portrait-mode .blueprint-send-row .cyber-action-btn .action-icon {
+    font-size: 20px;
+}
+
+/* Desk Cam Full-Width Camera Selector Row (Never Clipped) */
+.cam-device-row {
+    flex: 1 1 100%;
+    width: 100%;
+    display: flex;
+}
+
+.cam-device-row select#desk-cam-device-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+    background: rgba(4, 14, 34, 0.95);
+    color: var(--border-cyan);
+    border: 1px solid var(--border-cyan);
+}
+
+/* Calculator Weight Conversion Ribbon */
+.weight-conv-ribbon {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.conv-btn.weight-btn {
+    border-color: rgba(255, 158, 0, 0.55);
+    color: #FFD080;
+    background: rgba(255, 158, 0, 0.1);
+}
+
+.conv-btn.weight-btn:hover,
+.conv-btn.weight-btn:active {
+    background: rgba(255, 158, 0, 0.28);
+    border-color: var(--accent-amber);
+    color: #FFFFFF;
+}
+
+.deck-container.portrait-mode .weight-conv-ribbon {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+}
+
+.deck-container.portrait-mode .weight-conv-ribbon .conv-btn {
+    min-height: 52px;
+    font-size: 17px;
+}
+
+
+/* ==========================================================================
+   BUD-E v2.3.0 // SEQUENTIAL CALIPER MODE (BLUEPRINT & CAD PARAMETER CARDS)
+   ========================================================================== */
+
+.blueprint-table-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.btn-caliper-toggle {
+    border-color: rgba(0, 255, 136, 0.55) !important;
+    color: #00FF88 !important;
+    background: rgba(0, 255, 136, 0.1) !important;
+}
+
+.btn-caliper-toggle.active {
+    background: rgba(0, 255, 136, 0.28) !important;
+    border-color: #00FF88 !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 0 14px rgba(0, 255, 136, 0.45);
+}
+
+.caliper-mode-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    background: linear-gradient(180deg, rgba(4, 16, 36, 0.96), rgba(3, 10, 24, 0.98));
+    border: 1px solid rgba(0, 255, 136, 0.4);
+    border-radius: 12px;
+    margin: 8px;
+    flex: 1 1 auto;
+    overflow-y: auto;
+}
+
+.caliper-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.caliper-step-badge {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: #00F0FF;
+    background: rgba(0, 240, 255, 0.12);
+    border: 1px solid rgba(0, 240, 255, 0.4);
+    padding: 5px 10px;
+    border-radius: 999px;
+}
+
+.caliper-step-badge.done {
+    color: #00FF88;
+    background: rgba(0, 255, 136, 0.14);
+    border-color: rgba(0, 255, 136, 0.55);
+}
+
+.caliper-measured-count {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    color: #00FF88;
+    font-weight: 700;
+}
+
+.caliper-unit-btn.converting {
+    border-color: #FFB300 !important;
+    color: #FFD080 !important;
+    background: rgba(255, 179, 0, 0.16) !important;
+}
+
+.caliper-progress-track {
+    width: 100%;
+    height: 7px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.caliper-progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #00F0FF, #00FF88);
+    border-radius: 999px;
+    transition: width 0.25s ease;
+}
+
+.caliper-progress-fill.done {
+    background: #00FF88;
+}
+
+.caliper-saved-toast {
+    background: rgba(0, 255, 136, 0.14);
+    border: 1px solid rgba(0, 255, 136, 0.55);
+    color: #7CFFB8;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 7px 12px;
+    border-radius: 8px;
+    text-align: center;
+}
+
+.caliper-spotlight {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    padding: 16px 14px;
+    background: rgba(6, 20, 44, 0.9);
+    border: 1px solid rgba(0, 240, 255, 0.35);
+    border-radius: 12px;
+    cursor: text;
+}
+
+.caliper-param-label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 24px;
+    font-weight: 900;
+    color: #FFFFFF;
+    letter-spacing: 1.5px;
+    text-shadow: 0 0 12px rgba(0, 240, 255, 0.45);
+}
+
+.caliper-param-key {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    color: #00F0FF;
+    opacity: 0.85;
+}
+
+.caliper-param-comment {
+    font-size: 14px;
+    color: #FFD080;
+    line-height: 1.35;
+    max-width: 92%;
+}
+
+.caliper-current-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    color: rgba(205, 232, 255, 0.8);
+    background: rgba(0, 0, 0, 0.38);
+    border: 1px solid rgba(0, 240, 255, 0.25);
+    padding: 5px 12px;
+    border-radius: 999px;
+    margin-top: 2px;
+}
+
+.caliper-current-pill strong {
+    color: #FFFFFF;
+}
+
+.caliper-capture-wrap {
+    width: 100%;
+    max-width: 440px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.caliper-ready-indicator {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #00FF88;
+}
+
+.caliper-pulse-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #00FF88;
+    box-shadow: 0 0 10px #00FF88;
+    animation: caliperPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes caliperPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.8); }
+}
+
+.caliper-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    background: rgba(2, 8, 20, 0.96);
+    border: 2px solid #00FF88;
+    border-radius: 10px;
+    padding: 6px 12px;
+    box-shadow: 0 0 18px rgba(0, 255, 136, 0.25);
+}
+
+.caliper-capture-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #00FF88;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 28px;
+    font-weight: 700;
+    text-align: center;
+    letter-spacing: 1px;
+}
+
+.caliper-capture-input::placeholder {
+    color: rgba(0, 255, 136, 0.35);
+    font-size: 16px;
+}
+
+.caliper-input-unit {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 15px;
+    font-weight: 800;
+    color: #00F0FF;
+    padding-left: 6px;
+    border-left: 1px solid rgba(0, 240, 255, 0.25);
+}
+
+.caliper-up-next {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 12px;
+    color: rgba(205, 232, 255, 0.65);
+    margin-top: 4px;
+}
+
+.caliper-up-next strong {
+    color: #00F0FF;
+}
+
+.caliper-up-next.final {
+    color: #FFB300;
+}
+
+.caliper-controls-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.6fr;
+    gap: 8px;
+    width: 100%;
+}
+
+.caliper-controls-row button:disabled {
+    opacity: 0.35;
+    pointer-events: none;
+}
+
+.caliper-commit-btn {
+    justify-content: center;
+}
+
+.caliper-queue-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 4px;
+}
+
+.caliper-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 12px;
+    border: 1px solid rgba(0, 240, 255, 0.25);
+    background: rgba(4, 14, 30, 0.8);
+    color: rgba(205, 232, 255, 0.7);
+    cursor: pointer;
+}
+
+.caliper-chip.current {
+    border-color: #00F0FF;
+    background: rgba(0, 240, 255, 0.2);
+    color: #FFFFFF;
+    font-weight: 700;
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.35);
+}
+
+.caliper-chip.done {
+    border-color: rgba(0, 255, 136, 0.5);
+    background: rgba(0, 255, 136, 0.14);
+    color: #7CFFB8;
+}
+
+.caliper-complete-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    background: rgba(4, 24, 20, 0.85);
+    border: 1px solid rgba(0, 255, 136, 0.5);
+    border-radius: 12px;
+}
+
+.caliper-complete-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 18px;
+    font-weight: 900;
+    color: #00FF88;
+    text-align: center;
+}
+
+.caliper-complete-sub {
+    font-size: 13px;
+    color: rgba(205, 232, 255, 0.8);
+    text-align: center;
+}
+
+.caliper-summary-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.caliper-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: rgba(4, 12, 28, 0.85);
+    border: 1px solid rgba(0, 240, 255, 0.2);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.caliper-summary-row .sum-key {
+    font-family: 'Share Tech Mono', monospace;
+    font-weight: 700;
+    color: #00F0FF;
+}
+
+.caliper-summary-row .sum-val {
+    font-family: 'Share Tech Mono', monospace;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.caliper-summary-row .sum-val.measured {
+    color: #00FF88;
+    font-weight: 700;
+}
+
+.caliper-complete-card .caliper-controls-row {
+    grid-template-columns: 1fr 1.4fr;
+}
+
+/* Portrait 150% HUD Mobile-App Scaling for Caliper Mode */
+.deck-container.portrait-mode .caliper-mode-panel {
+    padding: 16px;
+    gap: 12px;
+    margin: 10px;
+}
+
+.deck-container.portrait-mode .caliper-step-badge {
+    font-size: 16px;
+    padding: 7px 14px;
+}
+
+.deck-container.portrait-mode .caliper-param-label {
+    font-size: 32px;
+}
+
+.deck-container.portrait-mode .caliper-param-key {
+    font-size: 17px;
+}
+
+.deck-container.portrait-mode .caliper-param-comment {
+    font-size: 18px;
+}
+
+.deck-container.portrait-mode .caliper-current-pill {
+    font-size: 17px;
+    padding: 7px 16px;
+}
+
+.deck-container.portrait-mode .caliper-ready-indicator {
+    font-size: 14px;
+}
+
+.deck-container.portrait-mode .caliper-capture-input {
+    font-size: 38px;
+    min-height: 58px;
+}
+
+.deck-container.portrait-mode .caliper-capture-input::placeholder {
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .caliper-input-unit {
+    font-size: 20px;
+}
+
+.deck-container.portrait-mode .caliper-up-next {
+    font-size: 16px;
+}
+
+.deck-container.portrait-mode .caliper-saved-toast {
+    font-size: 16px;
+    padding: 10px 14px;
+}
+
+.deck-container.portrait-mode .caliper-controls-row .cyber-mini-btn,
+.deck-container.portrait-mode .caliper-controls-row .cyber-action-btn {
+    min-height: 56px;
+    font-size: 17px;
+}
+
+.deck-container.portrait-mode .caliper-chip {
+    font-size: 15px;
+    padding: 8px 12px;
+}
+
+.deck-container.portrait-mode .caliper-summary-row {
+    padding: 12px 14px;
+    font-size: 17px;
 }
