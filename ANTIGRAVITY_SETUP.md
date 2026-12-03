@@ -75,7 +75,7 @@ Before building 3D geometry from photos, push an intermediate **Blueprint Specif
 
 ### Mandatory Turn Rule: Inspect Live HUD State Directly
 Whenever the user refers to **the HUD** (*"Check the HUD"*, *"Look at my Desk Cam photo"*, *"Check my notepad"*, *"Look at the blueprint"*), inspect live state directly without asking them to paste JSON:
-* **File:** `I:\Shared drives\The Shop Class\Social Medium\SM Personal Projects\bud-e\scratch\hud_state.json`
+* **File:** `C:\Projects\bud-e\scratch\hud_state.json`
 * **API:** `http://127.0.0.1:8080/api/hud/context`
 
 Inspect:
